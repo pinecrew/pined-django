@@ -59,7 +59,8 @@ uv sync --all-extras    # back to the usual one
 
 ## Releasing
 
-Push a tag, and `pined-django` goes to PyPI:
+Name the version and date over the top entry of [CHANGELOG.md](CHANGELOG.md),
+then push a tag, and `pined-django` goes to PyPI:
 
 ```bash
 git tag v0.2.0 && git push origin v0.2.0

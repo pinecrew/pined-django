@@ -44,6 +44,7 @@ dependencies = [
 Homepage = "https://github.com/pinecrew/pined-django"
 Repository = "https://github.com/pinecrew/pined-django"
 Issues = "https://github.com/pinecrew/pined-django/issues"
+Changelog = "https://github.com/pinecrew/pined-django/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 pydantic-field = [
