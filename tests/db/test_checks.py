@@ -8,7 +8,7 @@ historical model at all. These checks are what stands between such a
 model and a migration that discovers it the hard way.
 """
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import pydantic
 import pytest
@@ -114,6 +114,34 @@ class CyclicAndAliased(pydantic.BaseModel):
     child: "CyclicAndAliased | None" = None
 
 
+# lazy: the alias names the two models below before they exist
+type Branch = Annotated[Leaf | Fork, pydantic.Field(discriminator="kind")]
+
+
+class Leaf(pydantic.BaseModel):
+    """
+    The end of a branch.
+    """
+
+    kind: Literal["leaf"] = "leaf"
+
+
+class Fork(pydantic.BaseModel):
+    """
+    A cycle spelled through a `type` alias, as a tree of steps is.
+    """
+
+    kind: Literal["fork"] = "fork"
+    children: list[Branch] = []
+
+
+type Wrapped = list[Aliased]
+
+type Boxed[T] = list[T]
+
+type Json = dict[str, Json] | list[Json] | int
+
+
 def holder(annotation: Any) -> type[pydantic.BaseModel]:
     """
     A model with one field of `annotation`, whatever it is wrapped in.
@@ -136,6 +164,8 @@ def test_a_model_that_round_trips_is_left_alone() -> None:
 
     assert check_model(Plain) == []
     assert check_model(Diamond) == []
+    # an alias naming itself, with no model to stop at
+    assert check_model(holder(Json | None)) == []
 
 
 @pytest.mark.parametrize(
@@ -175,6 +205,8 @@ def test_an_alias_is_reported_however_it_got_there(model: type[pydantic.BaseMode
         pytest.param(tuple[int, Aliased], id="a-tuple"),
         pytest.param(list[dict[str, Aliased | None]], id="a-pile-of-generics"),
         pytest.param(Annotated[Aliased | None, pydantic.Field(description="whatever")], id="annotated"),
+        pytest.param(Wrapped, id="a-type-alias"),
+        pytest.param(Boxed[Aliased], id="a-generic-type-alias"),
     ],
 )
 def test_an_alias_is_found_through_whatever_wraps_it(annotation: Any) -> None:
@@ -212,6 +244,7 @@ def test_every_aliased_field_gets_its_own_error() -> None:
         pytest.param(Tree, "Tree -> kids -> Tree", id="through-a-collection"),
         pytest.param(Ping, "Ping -> pong -> Pong -> ping -> Ping", id="the-long-way-round"),
         pytest.param(holder(Node | None), "Holder -> held -> Node -> child -> Node", id="one-model-down"),
+        pytest.param(Fork, "Fork -> children -> Fork", id="through-a-type-alias"),
     ],
 )
 def test_a_cycle_is_reported_with_the_way_into_it(model: type[pydantic.BaseModel], expected: str) -> None:

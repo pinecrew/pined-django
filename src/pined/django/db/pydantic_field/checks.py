@@ -11,7 +11,7 @@ of blowing up much later, in the middle of a migration.
 from __future__ import annotations
 
 import collections
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, TypeAliasType, get_args, get_origin
 
 from django.core import checks
 
@@ -30,16 +30,24 @@ ALIAS_ERROR = "pined.django.E001"
 CYCLE_ERROR = "pined.django.E002"
 
 
-def iter_nested_models(annotation: Any) -> Iterator[type[pydantic.BaseModel]]:
+def iter_nested_models(
+    annotation: Any, aliases: frozenset[TypeAliasType] = frozenset()
+) -> Iterator[type[pydantic.BaseModel]]:
     """
     Yield every Pydantic model mentioned in `annotation`.
 
     Digs through whatever the annotation is wrapped in — unions, generics,
-    `Annotated` — since `list[dict[str, Inner]]` references `Inner` just as
-    much as a bare `Inner` does.
+    `Annotated`, `type` aliases — since `list[dict[str, Inner]]` references
+    `Inner` just as much as a bare `Inner` does.
+
+    An alias is followed into its value, which `get_args` never looks at: a
+    recursive model is usually spelled through one, and a walk that stops at
+    the alias finds no cycle at all.
 
     Args:
         annotation: A resolved field annotation, as pydantic stores it.
+        aliases: Aliases already being followed, so one that names itself
+            with no model in between is not walked forever.
 
     Yields:
         Pydantic model classes, in the order they appear.
@@ -49,8 +57,18 @@ def iter_nested_models(annotation: Any) -> Iterator[type[pydantic.BaseModel]]:
         yield annotation
         return
 
+    if isinstance(annotation, TypeAliasType):
+        if annotation not in aliases:
+            yield from iter_nested_models(annotation.__value__, aliases | {annotation})
+        return
+
+    # `Alias[Inner]`: the arguments are walked below, the alias's own value here
+    origin = get_origin(annotation)
+    if isinstance(origin, TypeAliasType):
+        yield from iter_nested_models(origin, aliases)
+
     for arg in get_args(annotation):
-        yield from iter_nested_models(arg)
+        yield from iter_nested_models(arg, aliases)
 
 
 def resolved_fields(model: type[pydantic.BaseModel]) -> dict[str, pydantic.fields.FieldInfo]:
