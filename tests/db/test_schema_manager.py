@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal
 import pydantic
 import pytest
 from django.core.management import call_command
+from json_schema_to_pydantic import create_model
 
 from pined.django.db.pydantic_field.migrations import AlterPydantic
 from pined.django.db.pydantic_field.schema import SchemaManager
@@ -165,6 +166,95 @@ def test_get_model_rebuilds_a_union_root_as_a_union(manager: SchemaManager) -> N
 
     assert not hasattr(rebuilt, "model_validate")
     assert pydantic.TypeAdapter(rebuilt).validate_python({"kind": "dog"}).kind == "dog"
+
+
+class Node(pydantic.BaseModel):
+    """
+    Refers to itself through an `anyOf`.
+    """
+
+    name: str = ""
+    child: "Node | None" = None
+
+
+class Tree(pydantic.BaseModel):
+    """
+    Refers to itself through a list.
+    """
+
+    kids: "list[Tree]" = []
+
+
+# lazy: names the two models below before they exist
+type Step = Annotated[Row | Loop, pydantic.Field(discriminator="kind")]
+
+
+class Row(pydantic.BaseModel):
+    """
+    A leaf of the step tree.
+    """
+
+    kind: Literal["row"] = "row"
+    line: int = 0
+
+
+class Loop(pydantic.BaseModel):
+    """
+    Refers back to a union of steps, through a `type` alias.
+    """
+
+    kind: Literal["loop"] = "loop"
+    children: list[Step] = []
+
+
+class Body(pydantic.BaseModel):
+    """
+    A tree of steps.
+    """
+
+    steps: list[Step] = []
+
+
+@pytest.mark.parametrize(
+    ("model", "data"),
+    [
+        pytest.param(Node, {"child": {"child": {"name": "deep"}}}, id="through-an-anyOf"),
+        pytest.param(Tree, {"kids": [{"kids": [{}]}]}, id="through-a-list"),
+        pytest.param(
+            Body,
+            {"steps": [{"kind": "loop", "children": [{"kind": "loop", "children": [{"kind": "row", "line": 3}]}]}]},
+            id="through-a-union-alias",
+        ),
+    ],
+)
+def test_get_model_rebuilds_a_recursive_shape(
+    manager: SchemaManager, model: type[pydantic.BaseModel], data: dict[str, Any]
+) -> None:
+    """
+    A model referring to itself comes back whole, however it does so.
+
+    The library alone fails on the first and the last: see
+    `pined.django.db.pydantic_field.builder`.
+    """
+
+    model_hash, _ = SchemaManager.generate_model_hash(model)
+    manager.save_version(model)
+
+    rebuilt = pydantic.TypeAdapter(manager.get_model(model_hash))
+
+    assert rebuilt.dump_python(rebuilt.validate_python(data)) == model.model_validate(data).model_dump()
+
+
+def test_the_builder_leaves_a_plain_shape_as_the_library_builds_it(manager: SchemaManager) -> None:
+    """
+    Only recursion is handled differently; anything else comes out the same.
+    """
+
+    model_hash, schema = SchemaManager.generate_model_hash(Shape)
+    manager.save_version(Shape)
+    titled = {"title": "terminal.metadata", **schema}
+
+    assert manager.get_model(model_hash).model_json_schema() == create_model(titled).model_json_schema()
 
 
 def alter_operations() -> list[AlterPydantic]:

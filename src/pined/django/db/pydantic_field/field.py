@@ -84,9 +84,8 @@ class PydanticField[T: pydantic.BaseModel](models.JSONField):
         """
         Run `JSONField`'s own checks, then those for `inner_model`.
 
-        Reports aliases and reference cycles in the Pydantic model: both
-        pass a field declaration just fine and only fall apart later, at
-        migration time.
+        Reports aliases in the Pydantic model: they pass a field declaration
+        just fine and only fall apart later, at migration time.
         """
 
         return [*super().check(**kwargs), *check_model(self.inner_model, self)]

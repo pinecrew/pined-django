@@ -1,11 +1,10 @@
 """
 The system checks a `PydanticField` runs over its pydantic model.
 
-Aliases and reference cycles both pass a field declaration without a word
-and only come apart later: one puts the stored data and the recorded
-schema under different names, the other cannot be rebuilt into a
-historical model at all. These checks are what stands between such a
-model and a migration that discovers it the hard way.
+An alias passes a field declaration without a word and only comes apart
+later: it puts the stored data and the recorded schema under different
+names. This check is what stands between such a model and a migration that
+discovers it the hard way.
 """
 
 from typing import Annotated, Any, Literal
@@ -15,7 +14,7 @@ import pytest
 from django.core import checks
 
 from pined.django.db.models import PydanticField
-from pined.django.db.pydantic_field.checks import ALIAS_ERROR, CYCLE_ERROR, check_model
+from pined.django.db.pydantic_field.checks import ALIAS_ERROR, check_model
 
 
 class Plain(pydantic.BaseModel):
@@ -238,32 +237,29 @@ def test_every_aliased_field_gets_its_own_error() -> None:
 
 
 @pytest.mark.parametrize(
-    ("model", "expected"),
+    "model",
     [
-        pytest.param(Node, "Node -> child -> Node", id="straight-at-itself"),
-        pytest.param(Tree, "Tree -> kids -> Tree", id="through-a-collection"),
-        pytest.param(Ping, "Ping -> pong -> Pong -> ping -> Ping", id="the-long-way-round"),
-        pytest.param(holder(Node | None), "Holder -> held -> Node -> child -> Node", id="one-model-down"),
-        pytest.param(Fork, "Fork -> children -> Fork", id="through-a-type-alias"),
+        pytest.param(Node, id="straight-at-itself"),
+        pytest.param(Tree, id="through-a-collection"),
+        pytest.param(Ping, id="the-long-way-round"),
+        pytest.param(holder(Node | None), id="one-model-down"),
+        pytest.param(Fork, id="through-a-type-alias"),
     ],
 )
-def test_a_cycle_is_reported_with_the_way_into_it(model: type[pydantic.BaseModel], expected: str) -> None:
+def test_a_recursive_model_is_left_alone(model: type[pydantic.BaseModel]) -> None:
     """
-    The chain of names is the point: it says where to cut.
+    A model referring to itself round-trips, and the walk still finishes.
     """
 
-    (error,) = check_model(model)
-
-    assert error.id == CYCLE_ERROR
-    assert error.msg == f"Pydantic model '{model.__name__}' has a reference cycle: {expected}."
+    assert check_model(model) == []
 
 
 def test_a_cycle_does_not_swallow_the_alias_walk() -> None:
     """
-    Both problems are reported, and the walk still finishes.
+    An alias behind a cycle is reported, and the walk still finishes.
     """
 
-    assert [error.id for error in check_model(CyclicAndAliased)] == [ALIAS_ERROR, CYCLE_ERROR]
+    assert [error.id for error in check_model(CyclicAndAliased)] == [ALIAS_ERROR]
 
 
 @pytest.mark.parametrize(
@@ -271,7 +267,6 @@ def test_a_cycle_does_not_swallow_the_alias_walk() -> None:
     [
         pytest.param(Plain, [], id="a-model-that-round-trips"),
         pytest.param(Aliased, [ALIAS_ERROR], id="an-alias"),
-        pytest.param(Node, [CYCLE_ERROR], id="a-cycle"),
     ],
 )
 def test_the_field_reports_the_model_against_itself(model: type[pydantic.BaseModel], expected: list[str]) -> None:

@@ -27,12 +27,7 @@ from django.db.migrations import Migration
 from django.db.migrations.writer import MigrationWriter
 from pined.django.serializers.json import JSONEncoder
 
-try:
-    from json_schema_to_pydantic import create_model
-except ImportError as exc:
-    msg = 'To use PydanticField, install package with "pydantic-field" option: pined-django[pydantic-field].'
-    raise ImportError(msg) from exc
-
+from .builder import RecursiveModelBuilder
 
 if TYPE_CHECKING:
     import pydantic
@@ -364,10 +359,12 @@ class SchemaManager:
 
         The recorded schema carries no `title`, since a model's name is
         not part of its shape — so one is handed back here. It is all
-        `create_model` uses it for, and without it a failing row would be
+        the builder uses it for, and without it a failing row would be
         reported against an anonymous `DynamicModel` instead of the field
         it came from.
         """
 
         version = self.versions[model_hash]
-        return create_model({"title": f"{self.model_name}.{self.field_name}", **version})
+        return RecursiveModelBuilder().create_pydantic_model(
+            {"title": f"{self.model_name}.{self.field_name}", **version}
+        )

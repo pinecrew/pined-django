@@ -3,9 +3,9 @@ System checks for the Pydantic model behind a `PydanticField`.
 
 Not every Pydantic model survives the round trip a `PydanticField` puts it
 through: values are dumped by field name, while migrations rebuild historical
-versions of the model from its JSON schema. Aliases and reference cycles each
-break one half of that, so they are reported as Django system checks instead
-of blowing up much later, in the middle of a migration.
+versions of the model from its JSON schema. An alias puts the two under
+different names, so it is reported as a Django system check instead of
+blowing up much later, in the middle of a migration.
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ if TYPE_CHECKING:
     from django.db.models import Field
 
 ALIAS_ERROR = "pined.django.E001"
-CYCLE_ERROR = "pined.django.E002"
 
 
 def iter_nested_models(
@@ -41,8 +40,7 @@ def iter_nested_models(
     `Inner` just as much as a bare `Inner` does.
 
     An alias is followed into its value, which `get_args` never looks at: a
-    recursive model is usually spelled through one, and a walk that stops at
-    the alias finds no cycle at all.
+    walk that stops at the alias misses every model behind it.
 
     Args:
         annotation: A resolved field annotation, as pydantic stores it.
@@ -119,42 +117,6 @@ def iter_aliased_fields(model: type[pydantic.BaseModel]) -> Iterator[tuple[type[
             queue.extend(iter_nested_models(info.annotation))
 
 
-def find_reference_cycle(
-    model: type[pydantic.BaseModel],
-    path: tuple[str, ...] = (),
-    seen: tuple[type[pydantic.BaseModel], ...] = (),
-) -> tuple[str, ...] | None:
-    """
-    Return the names forming the first reference cycle in `model`, if any.
-
-    Args:
-        model: The model to walk, nested models included.
-        path: Names collected on the way to `model`, for the report.
-        seen: Models already standing on the current branch.
-
-    Returns:
-        The chain of alternating model and field names closing the cycle,
-        e.g. `("Node", "child", "Node")`, or `None` when the model is a
-        plain tree. A model reachable twice by different branches is not a
-        cycle and is not reported.
-    """
-
-    path = path or (model.__name__,)
-    seen = (*seen, model)
-
-    for field_name, info in resolved_fields(model).items():
-        for nested in iter_nested_models(info.annotation):
-            branch = (*path, field_name, nested.__name__)
-            if nested in seen:
-                return branch
-
-            cycle = find_reference_cycle(nested, branch, seen)
-            if cycle is not None:
-                return cycle
-
-    return None
-
-
 def check_model(model: type[pydantic.BaseModel], obj: Field[Any, Any] | None = None) -> list[checks.Error]:
     """
     Report the ways `model` cannot be stored in a `PydanticField`.
@@ -164,11 +126,11 @@ def check_model(model: type[pydantic.BaseModel], obj: Field[Any, Any] | None = N
         obj: The field itself, so `manage.py check` can point at it.
 
     Returns:
-        One error per aliased field, plus one for the first reference cycle
-        found. An empty list means the model round-trips fine.
+        One error per aliased field. An empty list means the model
+        round-trips fine.
     """
 
-    errors = [
+    return [
         checks.Error(
             f"Pydantic field '{owner.__name__}.{field_name}'"
             f"{'' if owner is model else f" (nested in '{model.__name__}')"} has an alias.",
@@ -182,20 +144,3 @@ def check_model(model: type[pydantic.BaseModel], obj: Field[Any, Any] | None = N
         )
         for owner, field_name in iter_aliased_fields(model)
     ]
-
-    cycle = find_reference_cycle(model)
-    if cycle is not None:
-        errors.append(
-            checks.Error(
-                f"Pydantic model '{model.__name__}' has a reference cycle: {' -> '.join(cycle)}.",
-                hint=(
-                    "Migrations rebuild a historical version of the model from its JSON schema, and a schema "
-                    "referring to itself cannot be rebuilt. Break the cycle or store the model in a plain "
-                    "JSONField."
-                ),
-                obj=obj,
-                id=CYCLE_ERROR,
-            )
-        )
-
-    return errors

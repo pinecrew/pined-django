@@ -220,20 +220,18 @@ migrated to. Any other version is one the code no longer has, and is rebuilt
 from its recorded schema. A table with no values is left alone, and nothing is
 rebuilt for it.
 
-Two shapes of Pydantic model do not survive that round trip, and `manage.py
+One shape of Pydantic model does not survive that round trip, and `manage.py
 check` says so rather than letting a migration find out:
 
 ```
 $ python manage.py check
 myapp.Options.email: (pined.django.E001) Pydantic field 'EmailSettings.host' has an alias.
-myapp.Options.tree: (pined.django.E002) Pydantic model 'Node' has a reference cycle: Node -> child -> Node.
 ```
 
 A value is dumped by field name while the recorded schema names that same field
-by its alias, so data and schema disagree; and a schema referring to itself
-cannot be rebuilt into the historical model an `AlterPydantic` works against.
-Both checks look through nested models as well. Where either shape is
-unavoidable, a plain `JSONField` still takes the data.
+by its alias, so data and schema disagree. The check looks through nested models
+and `type` aliases as well. Where an alias is unavoidable, a plain `JSONField`
+still takes the data.
 
 ### Management commands
 
@@ -637,7 +635,7 @@ succeeds, and `model` becomes the field's default factory. Otherwise the field
 is left without a default, exactly as a bare `JSONField` would be.
 
 `model` is checked at `manage.py check` time: an aliased field anywhere in it
-raises `pined.django.E001`, a reference cycle `pined.django.E002`.
+raises `pined.django.E001`.
 
 ### `pined.django.db.migrations`
 

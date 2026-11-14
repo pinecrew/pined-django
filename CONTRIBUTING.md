@@ -28,8 +28,9 @@ annotate through `ANN002`/`ANN003`, and `implicit-any-lambda` fires on every
 lambda there is rather than on any particular one.
 
 What is left carries a `# pyrefly: ignore[rule]` and a reason: a private django
-API the autodetector hooks into, a stub missing a method every user model has.
-There are five; a sixth wants the same treatment, or a fix.
+API the autodetector hooks into, a stub missing a method every user model has, a
+union built at runtime out of forward-reference names. There are six; a seventh
+wants the same treatment, or a fix.
 
 `examples/` is a settings module that runs:
 
