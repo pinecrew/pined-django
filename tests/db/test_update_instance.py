@@ -6,7 +6,7 @@ user data. `_get_field_default` and `unnest` are what it decides with.
 """
 
 import datetime
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import pydantic
 import pytest
@@ -230,3 +230,36 @@ def test_a_row_is_merged_then_transformed_then_validated() -> None:
     listed = make_context(model=Listed, defaults={"plain": 99}, default_values={"plain": 10})
 
     assert _revalidate_row(listed, 1, [3, 2, 1], [])[0] == "[3, 2, 1]"
+
+
+class Cat(pydantic.BaseModel):
+    """
+    One arm of a union.
+    """
+
+    kind: Literal["cat"] = "cat"
+    lives: int = 9
+
+
+class Dog(pydantic.BaseModel):
+    """
+    The other arm.
+    """
+
+    kind: Literal["dog"] = "dog"
+    good: bool = True
+
+
+def test_a_union_rooted_schema_revalidates() -> None:
+    """
+    A union, as `get_model` rebuilds a union-rooted schema, validates a row.
+
+    It has no `model_validate` and no `model_fields`: the row goes through
+    an adapter, and its defaults are only backfilled, never compared.
+    """
+
+    pet = Annotated[Cat | Dog, pydantic.Field(discriminator="kind")]
+    context = make_context(model=pet)
+
+    assert _get_field_default(pet, "lives") == NOT_PROVIDED
+    assert _revalidate_row(context, 1, {"kind": "dog"}, [])[0] == '{"kind": "dog", "good": true}'

@@ -6,6 +6,7 @@ import inspect
 import json
 import sys
 from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING, cast, dataclass_transform, overload, override
 
 import pydantic
@@ -427,7 +428,12 @@ class UpdateContext:
     """
 
     parent: type[models.Model]
-    model: type[pydantic.BaseModel]
+    model: Any
+    """
+    What `SchemaManager.get_model` rebuilt: a model, or a union of models
+    for a union-rooted schema.
+    """
+
     defaults: MutableMapping[str, Any]
     transform: Callable[[Any], Any] | None
 
@@ -446,8 +452,19 @@ class UpdateContext:
     complex_keys: set[str]
     default_values: dict[str, Any]
 
+    @cached_property
+    def adapter(self) -> pydantic.TypeAdapter[Any]:
+        """
+        Validates and dumps a row against `model`.
 
-def _get_field_default(model: type[pydantic.BaseModel], field_name: str) -> Any:
+        A union has no `model_validate`, and a model is served by an
+        adapter just as well.
+        """
+
+        return pydantic.TypeAdapter(self.model)
+
+
+def _get_field_default(model: Any, field_name: str) -> Any:
     """
     Return `field_name`'s default value on `model`, serialized like
     stored data.
@@ -455,10 +472,12 @@ def _get_field_default(model: type[pydantic.BaseModel], field_name: str) -> Any:
     Returns `models.NOT_PROVIDED` for required fields, since that value
     can never match real stored data — such fields are only ever
     backfilled, via `override_fields` or when missing from a row
-    entirely.
+    entirely. So does a union of models, whose arms may each default the
+    field differently.
     """
 
-    info: pydantic.fields.FieldInfo | None = model.model_fields.get(field_name)
+    model_fields: dict[str, pydantic.fields.FieldInfo] = getattr(model, "model_fields", {})
+    info = model_fields.get(field_name)
     if not info or info.is_required():
         # NOT_PROVIDED would never equal stored data, so such fields are only
         # updated when missing from data or listed in override_fields
@@ -498,7 +517,7 @@ def _process_database(  # noqa: PLR0913, PLR0917
         model._meta.model_name or model.__name__.lower(),
         field.name,
     )
-    pydantic_model: type[pydantic.BaseModel] = manager.get_model(schema_hash)
+    pydantic_model = manager.get_model(schema_hash)
 
     quote = connection.ops.quote_name
     table = quote(model._meta.db_table)
@@ -690,12 +709,12 @@ def _revalidate_row[PK](
         data = context.transform(data)
 
     try:
-        instance = context.model.model_validate(data)
+        instance = context.adapter.validate_python(data)
     except pydantic.ValidationError as e:
         msg = context.err_template.format(pk=pk, exception=e)
         raise RuntimeError(msg) from e
 
-    return json.dumps(instance.model_dump(), cls=JSONEncoder), pk
+    return json.dumps(context.adapter.dump_python(instance), cls=JSONEncoder), pk
 
 
 class PydanticAwareAutodetector(MigrationAutodetector):

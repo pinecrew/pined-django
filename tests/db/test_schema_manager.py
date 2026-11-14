@@ -6,7 +6,7 @@ import importlib
 import itertools
 import json
 import pathlib
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import pydantic
 import pytest
@@ -139,6 +139,32 @@ def test_get_model_rebuilds_the_shape(manager: SchemaManager) -> None:
     assert rebuilt.model_fields["required"].is_required()
     assert rebuilt(required="x").optional == 3
     assert rebuilt.__name__ == "terminal.metadata"
+
+
+def test_get_model_rebuilds_a_union_root_as_a_union(manager: SchemaManager) -> None:
+    """
+    A `RootModel` over a union comes back as the union of its arms.
+
+    There is no model to call `model_validate` on, which is why a row is
+    validated through an adapter.
+    """
+
+    class Cat(pydantic.BaseModel):
+        kind: Literal["cat"] = "cat"
+
+    class Dog(pydantic.BaseModel):
+        kind: Literal["dog"] = "dog"
+
+    class Pet(pydantic.RootModel[Annotated[Cat | Dog, pydantic.Field(discriminator="kind")]]):
+        pass
+
+    model_hash, _ = SchemaManager.generate_model_hash(Pet)
+    manager.save_version(Pet)
+
+    rebuilt = manager.get_model(model_hash)
+
+    assert not hasattr(rebuilt, "model_validate")
+    assert pydantic.TypeAdapter(rebuilt).validate_python({"kind": "dog"}).kind == "dog"
 
 
 def alter_operations() -> list[AlterPydantic]:

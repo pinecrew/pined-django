@@ -353,10 +353,14 @@ class SchemaManager:
         if not self.version_exists(model_hash):
             self.save_version(model)
 
-    def get_model(self, model_hash: str) -> type[pydantic.BaseModel]:
+    def get_model(self, model_hash: str) -> Any:
         """
         Reconstruct the Pydantic model that produced `model_hash`, from
         its recorded schema.
+
+        A union-rooted schema — a `RootModel` over a union — comes back as
+        the union of its arms, which has no `model_validate`: validate
+        goes through a `pydantic.TypeAdapter`.
 
         The recorded schema carries no `title`, since a model's name is
         not part of its shape — so one is handed back here. It is all
