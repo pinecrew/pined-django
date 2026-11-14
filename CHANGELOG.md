@@ -20,6 +20,7 @@ tags.
   in your code, and the model is not rebuilt from its schema.
 - `AlterPydantic` now skips a table where no row holds a value, without
   rebuilding any model for it.
+- The `pydantic-field` extra needs pydantic 2.11.4 or later, down from 2.12.
 
 ### Removed
 
@@ -33,6 +34,10 @@ tags.
   `type` alias.
 - `PydanticField` takes a lazy translation string as `verbose_name` without a
   type checker complaining.
+- A model holding a `Decimal` hashed differently on pydantic 2.12 and 2.13
+  than on 2.14. The hash now leaves out the pattern those versions render, so
+  on 2.12 or 2.13 the next `makemigrations` writes one `AlterPydantic` per such
+  field, which leaves the data as it is.
 
 ## 0.1.0 — 2026-09-01
 

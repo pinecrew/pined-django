@@ -80,6 +80,13 @@ class SchemaManager:
 
     REF_PREFIX: ClassVar[str] = "#/$defs/"
 
+    DECIMAL_PATTERN: ClassVar[str] = "^(?!^[-+.]*$)[+-]?0*"
+    """
+    How the `pattern` pydantic 2.12 and 2.13 put on a `Decimal`'s string arm
+    starts. 2.14 took it off again, `max_digits` and `decimal_places` with it,
+    while the validator behind it is the same on every version.
+    """
+
     app_label: str
     model_name: str
     field_name: str
@@ -154,7 +161,9 @@ class SchemaManager:
 
         Three passes' worth:
 
-        - documentation keys go, in every subschema;
+        - documentation keys go, in every subschema, and so does the
+          `pattern` on a `Decimal`'s string arm, which pydantic renders
+          on some versions and not on others;
         - `required` and `enum` are sorted, since json schema reads them
           as sets while pydantic emits them in declaration order;
         - `$defs` keys are renumbered by the order they are first
@@ -219,7 +228,7 @@ class SchemaManager:
             elif key in cls.SUBSCHEMA_MAP and isinstance(value, dict):
                 stripped[key] = {name: cls._strip(body) for name, body in value.items()}
             elif key in cls.SUBSCHEMA_LIST and isinstance(value, list):
-                stripped[key] = [cls._strip(item) for item in value]
+                stripped[key] = cls._decimal_arms([cls._strip(item) for item in value])
             elif key in cls.SUBSCHEMA:
                 stripped[key] = [cls._strip(item) for item in value] if isinstance(value, list) else cls._strip(value)
             else:
@@ -227,6 +236,33 @@ class SchemaManager:
                 # data, and nothing to walk into.
                 stripped[key] = value
         return stripped
+
+    @classmethod
+    def _decimal_arms(cls, arms: list[Any]) -> list[Any]:
+        """
+        Drop the `pattern` off a `Decimal`'s string arm, if `arms` are one.
+
+        A `Decimal` is an `anyOf` of a number arm and a string arm, and the
+        string arm carries nothing but a pattern starting `DECIMAL_PATTERN`
+        on the versions that render one.
+
+        Args:
+            arms: The subschemas of an `anyOf`, `oneOf` and the like, already
+                stripped.
+        """
+
+        def is_decimal_string(arm: Any) -> bool:
+            return (
+                isinstance(arm, dict)
+                and arm.keys() == {"type", "pattern"}
+                and arm["type"] == "string"
+                and isinstance(arm["pattern"], str)
+                and arm["pattern"].startswith(cls.DECIMAL_PATTERN)
+            )
+
+        if not any(isinstance(arm, dict) and arm.get("type") == "number" for arm in arms):
+            return arms
+        return [{"type": "string"} if is_decimal_string(arm) else arm for arm in arms]
 
     @classmethod
     def _claim_names(cls, node: Any, defs: dict[str, Any], names: dict[str, str]) -> None:

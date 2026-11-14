@@ -283,6 +283,49 @@ def test_a_default_that_looks_like_documentation_is_data() -> None:
     assert shape(kept) != shape(other)
 
 
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        pytest.param(r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$", id="a-decimal"),
+        pytest.param(
+            r"^(?!^[-+.]*$)[+-]?0*(?:\d{0,3}|(?=[\d.]{1,6}0*$)\d{0,3}\.\d{0,2}0*$)",
+            id="with-max-digits-and-places",
+        ),
+    ],
+)
+def test_a_decimal_pattern_is_not_part_of_the_shape(pattern: str) -> None:
+    """
+    Pydantic 2.12 and 2.13 render a `Decimal`'s string arm with a pattern,
+    2.14 without one; the validator is the same either way.
+    """
+
+    rendered = {"anyOf": [{"minimum": 1, "type": "number"}, {"pattern": pattern, "type": "string"}, {"type": "null"}]}
+
+    assert SchemaManager.normalize(rendered) == {
+        "anyOf": [{"minimum": 1, "type": "number"}, {"type": "string"}, {"type": "null"}]
+    }
+
+
+@pytest.mark.parametrize(
+    "arms",
+    [
+        pytest.param([{"type": "integer"}, {"pattern": "^(?!^[-+.]*$)[+-]?0*", "type": "string"}], id="no-number-arm"),
+        pytest.param([{"type": "number"}, {"pattern": "^[a-z]+$", "type": "string"}], id="another-pattern"),
+        pytest.param(
+            [{"type": "number"}, {"maxLength": 3, "pattern": "^(?!^[-+.]*$)[+-]?0*", "type": "string"}],
+            id="more-than-a-pattern",
+        ),
+    ],
+)
+def test_any_other_pattern_stays(arms: list[dict[str, Any]]) -> None:
+    """
+    Only a `Decimal`'s own pattern goes; a pattern someone wrote is a
+    constraint.
+    """
+
+    assert SchemaManager.normalize({"anyOf": arms}) == {"anyOf": arms}
+
+
 SHAPES: dict[str, tuple[Any, Any]] = {
     "plain": (str, ...),
     "with_default": (str, "d"),
@@ -320,7 +363,7 @@ SHAPES: dict[str, tuple[Any, Any]] = {
         pytest.param("a_dict", "44a01ffa90b98ddb", id="a-dict"),
         pytest.param("nested", "b37b9cd1e16e3590", id="nested"),
         pytest.param("a_date", "5c6fbc473691b445", id="a-date"),
-        pytest.param("a_decimal", "112a1698b55e380a", id="a-decimal"),
+        pytest.param("a_decimal", "e93668c429b3f38b", id="a-decimal"),
         pytest.param("a_uuid", "fab52b17b0ff05cd", id="a-uuid"),
         pytest.param("described", "3ba02969beecb8db", id="described"),
         pytest.param("cyrillic", "74f7d4324bcc4294", id="cyrillic"),
@@ -334,16 +377,15 @@ def test_the_fingerprint_of_a_shape_does_not_move(shape_name: str, expected: str
     The fingerprint is taken over what `model_json_schema()` produces, so a
     pydantic release that renders a shape differently moves it — and every
     project holding that shape gets an `AlterPydantic` nobody wrote, on a
-    model nobody touched. Which is exactly what pydantic 2.12 did to
-    `Decimal`: it added a `pattern` to the string arm, and the hash of
-    `a_decimal` went from `e93668c429b3f38b` to the value below. `>=2.12`
-    is the floor for that reason, so that every version this package
-    supports agrees on all seventeen.
+    model nobody touched. Which is exactly what pydantic did to `Decimal`:
+    2.12 added a `pattern` to the string arm and 2.14 took it off again.
+    `normalize` drops it, so every version this package supports agrees on
+    all seventeen.
 
     A failure here is that happening again. It is not a bug in this file:
-    find what pydantic changed, decide whether the new rendering is the one
-    to keep, and if it is, raise the floor and write the migration note that
-    tells projects why their next `makemigrations` has something to say.
+    find what pydantic changed, and either normalize it away or raise the
+    floor and write the migration note that tells projects why their next
+    `makemigrations` has something to say.
     """
 
     model = pydantic.create_model(f"Shape_{shape_name}", **{shape_name: SHAPES[shape_name]})
