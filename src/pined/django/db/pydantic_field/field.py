@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from django.core.checks import CheckMessage
     from django.db.backends.base.base import BaseDatabaseWrapper
     from django.db.models import Expression
+    from django.utils.functional import _StrOrPromise
 
 
 class PydanticField[T: pydantic.BaseModel](models.JSONField):
@@ -47,7 +48,7 @@ class PydanticField[T: pydantic.BaseModel](models.JSONField):
     def __init__(  # noqa: PLR0913, PLR0917
         self,
         model: type[T],
-        verbose_name: str | None = None,
+        verbose_name: _StrOrPromise | None = None,
         name: str | None = None,
         encoder: type[json.JSONEncoder] | None = None,
         decoder: type[json.JSONDecoder] | None = None,
