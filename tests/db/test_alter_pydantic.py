@@ -9,6 +9,10 @@ from django.db import connection
 from django_test_migrations.migrator import Migrator
 
 from pined.django.db.migrations import AlterPydantic, F, R
+from pined.django.db.pydantic_field.migrations import _process_database
+from pined.django.db.pydantic_field.schema import SchemaManager
+from tests.testapp.models import Terminal
+from tests.testapp.schemas import Metadata
 
 
 def test_the_operation_describes_itself() -> None:
@@ -94,3 +98,61 @@ def test_a_plain_json_field_is_refused(migrator: Migrator) -> None:
         pytest.raises(TypeError, match=r"Terminal\.extra is not a PydanticField"),
     ):
         operation.database_process("testapp", editor, state, "unused", {}, None)
+
+
+@pytest.fixture
+def rebuilds(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """
+    The hashes `SchemaManager.get_model` is asked to rebuild, none of which
+    it actually does.
+    """
+
+    asked: list[str] = []
+
+    def get_model(_self: SchemaManager, model_hash: str) -> Any:
+        asked.append(model_hash)
+        return Metadata
+
+    monkeypatch.setattr(SchemaManager, "get_model", get_model)
+    return asked
+
+
+@pytest.mark.django_db
+def test_a_table_with_no_values_is_never_rebuilt(rebuilds: list[str]) -> None:
+    """
+    No row holds a value, so there is nothing to resolve a model for.
+
+    Which is how a field over a schema that cannot be rebuilt still gets
+    created, along with its table.
+    """
+
+    Terminal.objects.create(metadata=None)
+    _process_database(Terminal, Terminal._meta.get_field("metadata"), "historical", connection, {}, None)
+
+    assert rebuilds == []
+
+
+@pytest.mark.django_db
+def test_the_current_shape_is_validated_by_the_model_itself(rebuilds: list[str], read_raw: Any) -> None:
+    """
+    A schema the class still hashes to is the class, so nothing is rebuilt.
+    """
+
+    pk = Terminal.objects.create(metadata=Metadata()).pk
+    field = Terminal._meta.get_field("metadata")
+    _process_database(Terminal, field, field.current_schema, connection, {"region": "eu"}, None)
+
+    assert rebuilds == []
+    assert read_raw("testapp_terminal", pk)["region"] == "eu"
+
+
+@pytest.mark.django_db
+def test_a_historical_shape_is_rebuilt(rebuilds: list[str]) -> None:
+    """
+    Any other schema is a shape the class no longer has.
+    """
+
+    Terminal.objects.create(metadata=Metadata())
+    _process_database(Terminal, Terminal._meta.get_field("metadata"), "historical", connection, {}, None)
+
+    assert rebuilds == ["historical"]

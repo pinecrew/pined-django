@@ -215,6 +215,11 @@ migration back does the same in reverse. The schemas are written into the
 `migrations` directory, since they are part of the migration — commit them with
 it.
 
+Rows are validated with your model itself while it still has the schema being
+migrated to. Any other version is one the code no longer has, and is rebuilt
+from its recorded schema. A table with no values is left alone, and nothing is
+rebuilt for it.
+
 Two shapes of Pydantic model do not survive that round trip, and `manage.py
 check` says so rather than letting a migration find out:
 

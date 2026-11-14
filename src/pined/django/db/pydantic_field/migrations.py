@@ -487,6 +487,28 @@ def _get_field_default(model: Any, field_name: str) -> Any:
     return json.loads(json.dumps(info.get_default(call_default_factory=True), cls=JSONEncoder))
 
 
+def _target_model(model: type[models.Model], field: PydanticField[Any], schema_hash: str) -> Any:
+    """
+    The Pydantic model the rows have to validate against at `schema_hash`.
+
+    The field in a migration state holds the class as the code has it
+    today, since `deconstruct` writes it out as an import path. Where that
+    class still hashes to `schema_hash` it is the shape asked for, and is
+    used as it is. Otherwise the shape is a historical one, and only its
+    recorded schema knows it — rebuilt by `SchemaManager.get_model`, which
+    cannot rebuild a schema that refers to itself.
+
+    Returns:
+        A model, or a union of models for a union-rooted schema.
+    """
+
+    if field.current_schema == schema_hash:
+        return field.inner_model
+
+    manager = SchemaManager(model._meta.app_label, model._meta.model_name or model.__name__.lower(), field.name)
+    return manager.get_model(schema_hash)
+
+
 def _process_database(  # noqa: PLR0913, PLR0917
     model: type[models.Model],
     field: PydanticField[Any],
@@ -500,11 +522,11 @@ def _process_database(  # noqa: PLR0913, PLR0917
     Build an `UpdateContext` for `field` and revalidate every row of
     `model`'s table.
 
-    Resolves `schema_hash` back to a Pydantic model via `SchemaManager`,
+    Resolves `schema_hash` to a Pydantic model via `_target_model`,
     sorts `defaults` into plain values vs. `F`/`P`/`R` lookups, and hands
     the result to `_bulk_update`. A no-op if there's no schema to
-    migrate to (rolling back past field creation) or no column to
-    update against.
+    migrate to (rolling back past field creation), no column to update
+    against, or no row holding a value.
     """
 
     if schema_hash is None or not getattr(field, "column", None):
@@ -512,12 +534,12 @@ def _process_database(  # noqa: PLR0913, PLR0917
         # None. A missing column is unlikelier — db_column set to None by hand.
         return
 
-    manager = SchemaManager(
-        model._meta.app_label,
-        model._meta.model_name or model.__name__.lower(),
-        field.name,
-    )
-    pydantic_model = manager.get_model(schema_hash)
+    # Nothing to revalidate, so nothing to resolve the model for — which is
+    # what lets a new field or table go in whatever its schema looks like.
+    if not model._base_manager.using(connection.alias).filter(**{f"{field.name}__isnull": False}).exists():
+        return
+
+    pydantic_model = _target_model(model, field, schema_hash)
 
     quote = connection.ops.quote_name
     table = quote(model._meta.db_table)
