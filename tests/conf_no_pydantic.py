@@ -14,6 +14,6 @@ DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memor
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.auth",
-    # Shadows django's own `makemigrations`/`migrate` — with django's own, here.
+    # Wraps django's migration autodetector — with no generator, here.
     "pined.django",
 ]

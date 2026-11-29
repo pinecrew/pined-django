@@ -109,7 +109,7 @@ def rebuilds(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     asked: list[str] = []
 
-    def get_model(_self: SchemaManager, model_hash: str) -> Any:
+    def get_model(_self: SchemaManager, model_hash: str, _title: str) -> Any:
         asked.append(model_hash)
         return Metadata
 

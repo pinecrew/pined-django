@@ -2,9 +2,9 @@
 The pydantic model behind `Terminal.metadata` and `Device.metadata`.
 
 Only the current shape lives here — earlier ones survive as schemas in
-`migrations/_schema_*.json`, which is exactly how a real project carries
-its history. `schema_history.py` keeps them as classes too, but only so a
-test can guard the hashes.
+`migrations/_pydantic_schemas.json`, which is exactly how a real project
+carries its history. `schema_history.py` keeps them as classes too, but
+only so a test can guard the hashes.
 """
 
 import pydantic

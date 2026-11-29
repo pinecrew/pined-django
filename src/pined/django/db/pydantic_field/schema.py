@@ -1,11 +1,15 @@
 """
 Tracking of `PydanticField` schema versions across migrations.
 
-Each `(app, model, field)` triple gets its own JSON file, next to that
-app's migrations, mapping a schema hash to the schema it was taken over.
-`AlterPydantic` migrations reference these hashes so old and new versions
-of a Pydantic model can both be reconstructed later, e.g. to migrate data
-between them.
+Each app gets one JSON file, next to its migrations, mapping a schema hash
+to the schema it was taken over. `AlterPydantic` migrations reference these
+hashes so old and new versions of a Pydantic model can both be
+reconstructed later, e.g. to migrate data between them.
+
+The file is keyed by hash alone. A hash already says which shape it stands
+for, and which model or field held it says nothing more — so renaming
+either leaves every version where the migrations will look for it, and two
+fields of the same shape share one entry.
 
 What is stored is the *normalized* schema. The hash answers one question
 — does the stored data have to be migrated? — so it has to be taken over
@@ -35,14 +39,20 @@ if TYPE_CHECKING:
 
 class SchemaManager:
     """
-    Reads and writes the schema-version file for one `PydanticField`.
+    Reads and writes the schema-version file of one app.
 
-    Identified by `app_label`/`model_name`/`field_name` rather than the
-    field itself, since during migrations the field isn't attached to a
-    live model.
+    Identified by `app_label` alone: the versions are keyed by hash, and a
+    hash does not care which model or field held the shape.
     """
 
-    FILE_NAME: ClassVar[str] = "_schema_{model_name}__{field_name}.json"
+    FILE_NAME: ClassVar[str] = "_pydantic_schemas.json"
+
+    LEGACY_PATTERN: ClassVar[str] = "_schema_*__*.json"
+    """
+    The file per model and field that earlier releases wrote. Still read,
+    never written: the first version saved carries everything they
+    hold over into `FILE_NAME`, after which they can be deleted.
+    """
 
     COSMETIC: ClassVar[frozenset[str]] = frozenset(
         {"title", "description", "examples", "deprecated", "$comment", "readOnly", "writeOnly"}
@@ -88,29 +98,20 @@ class SchemaManager:
     """
 
     app_label: str
-    model_name: str
-    field_name: str
     versions: dict[str, dict[str, Any]]
 
-    def __init__(self, app_label: str, model_name: str, field_name: str) -> None:
-        # On migration stage, fields don't have `model` attribute set. Smh,
-        # that would be so much cleaner — only field arg would be needed
-        # instead of all these strings.
+    def __init__(self, app_label: str) -> None:
+        """
+        Load the versions the app has recorded.
+
+        Args:
+            app_label: The app whose migrations the schemas sit beside.
+        """
 
         self.app_label = app_label
-        self.model_name = model_name
-        self.field_name = field_name
         self.versions = {}
 
         self.load_versions()
-
-    def get_filename(self) -> str:
-        """
-        The schema file's name for this field, e.g.
-        `_schema_options__logging.json`.
-        """
-
-        return self.FILE_NAME.format(model_name=self.model_name, field_name=self.field_name)
 
     @property
     def basedir(self) -> pathlib.Path:
@@ -130,21 +131,27 @@ class SchemaManager:
     @property
     def file(self) -> pathlib.Path:
         """
-        Full path to this field's schema-version file.
+        Full path to the app's schema-version file.
         """
 
-        return self.basedir / self.get_filename()
+        return self.basedir / self.FILE_NAME
 
     def load_versions(self) -> None:
         """
-        Read known schema versions from disk, creating an empty file if
-        none exists yet.
+        Read known schema versions from disk.
+
+        The legacy files go first and the app's own file over them, though
+        a hash is the same shape wherever it was written. Nothing is created
+        on the way: a read leaves the disk as it was.
         """
 
-        if not self.file.exists():
-            self.file.touch()
-            self.file.write_text("{}")
-        self.versions |= json.loads(self.file.read_text())
+        if not self.basedir.is_dir():
+            return
+
+        for legacy in sorted(self.basedir.glob(self.LEGACY_PATTERN)):
+            self.versions |= json.loads(legacy.read_text())
+        if self.file.exists():
+            self.versions |= json.loads(self.file.read_text())
 
     @classmethod
     def describe_model(cls, model: type[pydantic.BaseModel]) -> dict[str, Any]:
@@ -366,6 +373,7 @@ class SchemaManager:
 
         model_hash, schema = self.generate_model_hash(model)
         self.versions[model_hash] = schema
+        self.basedir.mkdir(parents=True, exist_ok=True)
         self.file.write_text(json.dumps(self.versions, sort_keys=True, cls=JSONEncoder, indent=2))
 
     def version_exists(self, model_hash: str) -> bool:
@@ -384,7 +392,7 @@ class SchemaManager:
         if not self.version_exists(model_hash):
             self.save_version(model)
 
-    def get_model(self, model_hash: str) -> Any:
+    def get_model(self, model_hash: str, title: str) -> Any:
         """
         Reconstruct the Pydantic model that produced `model_hash`, from
         its recorded schema.
@@ -398,9 +406,14 @@ class SchemaManager:
         the builder uses it for, and without it a failing row would be
         reported against an anonymous `DynamicModel` instead of the field
         it came from.
+
+        Args:
+            model_hash: The hash of the shape to rebuild.
+            title: What to name the rebuilt model, such as `terminal.metadata`.
+
+        Returns:
+            A model, or a union of models for a union-rooted schema.
         """
 
         version = self.versions[model_hash]
-        return RecursiveModelBuilder().create_pydantic_model(
-            {"title": f"{self.model_name}.{self.field_name}", **version}
-        )
+        return RecursiveModelBuilder().create_pydantic_model({"title": title, **version})

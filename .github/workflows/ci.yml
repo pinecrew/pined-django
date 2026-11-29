@@ -77,8 +77,8 @@ jobs:
           fail-on-error: false
 
       # The same cell over again with neither extra installed, which is what a
-      # bare `pined-django` has to keep working as: which command class comes
-      # back, and what the import error says. `uv sync` with no `--all-extras`
+      # bare `pined-django` has to keep working as: no generator left behind
+      # by the extra, and what the import error says. `uv sync` with no `--all-extras`
       # prunes what the line above brought in — nothing in the dev group pulls
       # `pydantic` back in behind its back — and the django pin goes on again,
       # since the prune took the matrix's version with it.

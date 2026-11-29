@@ -11,10 +11,10 @@ from typing import TYPE_CHECKING, cast, dataclass_transform, overload, override
 
 import pydantic
 
-from django.db import migrations, models
-from django.db.migrations.autodetector import MigrationAutodetector
+from django.db import models
 from django.db.migrations.operations.base import Operation, OperationCategory
 from django.db.migrations.questioner import InteractiveMigrationQuestioner
+from pined.django.db.autodetector import FieldContext, MigrationGenerator
 from pined.django.serializers.json import JSONEncoder
 from pined.django.utils.nested import get_nested
 
@@ -22,7 +22,7 @@ from .field import PydanticField
 from .schema import SchemaManager
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, MutableMapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
     from typing import Any, Literal, Protocol
 
     from _typeshed import DataclassInstance
@@ -505,8 +505,8 @@ def _target_model(model: type[models.Model], field: PydanticField[Any], schema_h
     if field.current_schema == schema_hash:
         return field.inner_model
 
-    manager = SchemaManager(model._meta.app_label, model._meta.model_name or model.__name__.lower(), field.name)
-    return manager.get_model(schema_hash)
+    model_name = model._meta.model_name or model.__name__.lower()
+    return SchemaManager(model._meta.app_label).get_model(schema_hash, f"{model_name}.{field.name}")
 
 
 def _process_database(  # noqa: PLR0913, PLR0917
@@ -739,184 +739,71 @@ def _revalidate_row[PK](
     return json.dumps(context.adapter.dump_python(instance), cls=JSONEncoder), pk
 
 
-class PydanticAwareAutodetector(MigrationAutodetector):
+class PydanticFieldGenerator(MigrationGenerator):
     """
-    A `MigrationAutodetector` that also emits `AlterPydantic` operations
-    for `PydanticField` schema changes.
+    Emits `AlterPydantic` for `PydanticField`s whose schema is new or changed.
+
+    Registered for `PydanticField` by default — see
+    `pined.django.db.autodetector`. A removed field needs nothing: its schema
+    files stay for the migrations that still refer to them.
     """
 
-    generated_operations: dict[str, list[Operation]]
+    @override
+    def created(self, context: FieldContext, field: models.Field[Any, Any]) -> Iterable[Operation]:
+        if not isinstance(field, PydanticField):
+            return ()
 
-    # Imagine: you want to add a new type of detectable changes that requires
-    # migrations. You crack open MigrationAutodetector's code, and lo and
-    # behold — you realize that it wouldn't be so simple. You see that there
-    # are two distinct ways. The first one is: make all your superb detection
-    # inside the `changes` method right after calling `super().changes(...)`.
-    # But that returns already done-and-dusted list of all the needed migrations
-    # — they're sorted, deduplicated, and have a bow on top. Tinkering with that
-    # is not a walk in a park, plus there might be no migrations whatsoever if
-    # the autodetector didn't find any changes represented by default
-    # operations. Hence, you take road número dos: dive into the detector's
-    # inner underscore-prefixed API, specifically, into the `_detect_changes`
-    # method. But when you read the code, you realize — there's no magic method
-    # like `generate_extra_operations` tucked between of default generations,
-    # that could save the day by letting you override it. No — it's just a roll
-    # call of all the standard operation generators, followed immediately by
-    # operations sorting and migrations optimizers. Woe is us, cry me a river.
-    # Oh, wait. There's *sorting* function that gets called *right after* all
-    # the generators? What if — listen, what if we sneak our changes detection
-    # into it, *before* calling super? So, ladies and gentlemen, feast your eyes
-    # on our savior — `_sort_migrations`, let's give it a round of applause!
-    # Because of this little gem of a method, we can work directly with
-    # `generated_operations` dictionary, containing `Operation` lists instead
-    # of `Migration` lists. Hurray!
-    #
-    # But, in all seriousness, I couldn't find a better way to append new
-    # operations *before* migrations are created. `_sort_migrations` looks like
-    # one of the "stablest" methods, so it's better to choose it rather than
-    # overriding one of generators.
+        return [self.alter_pydantic(context, field)]
 
-    def _sort_migrations(self) -> None:
-        self.generate_pydantic_operations()
+    @override
+    def altered(
+        self, context: FieldContext, old: models.Field[Any, Any], new: models.Field[Any, Any]
+    ) -> Iterable[Operation]:
+        if not isinstance(new, PydanticField):
+            return ()
 
-        # pyrefly: ignore[missing-attribute]  # private, and the whole point — see the comment above
-        super()._sort_migrations()
+        old_hash = getattr(old, "_schema_hash", None)
+        if old_hash == new.current_schema:
+            return ()
 
-    def generate_pydantic_operations(self) -> None:
-        """
-        Add `AlterPydantic` operations for newly-created and
-        schema-changed `PydanticField`s.
-        """
+        forwards_defaults = self._ask_defaults(context, new.inner_model) if old_hash is not None else {}
+        return [self.alter_pydantic(context, new, previous_schema_hash=old_hash, forwards_defaults=forwards_defaults)]
 
-        # adding AlterPydantic after CreateModel
-        for app_label, ops in self.generated_operations.items():
-            extra = []
-
-            for operation in ops:
-                if isinstance(operation, migrations.CreateModel):
-                    for field_name, field in operation.fields:
-                        if not isinstance(field, PydanticField):
-                            continue
-
-                        extra.append(
-                            self.create_alter_pydantic(
-                                app_label,
-                                field.inner_model,
-                                model_name=operation.name,
-                                name=field_name,
-                                schema_hash=field.current_schema,
-                            ),
-                        )
-            self.generated_operations[app_label].extend(extra)
-
-        # looking for schema changes throughout all the PydanticField fields
-        schema_operations = self.detect_schema_change()
-        for app_label, ops in schema_operations.items():
-            if not ops:
-                continue
-
-            self.generated_operations.setdefault(app_label, []).extend(ops)
-
-    # @wraps(AlterPydantic.__init__)
-    def create_alter_pydantic(  # noqa: PLR0913, PLR0917
+    def alter_pydantic(
         self,
-        app_label: str,
-        model: type[pydantic.BaseModel],
-        /,
-        model_name: str,
-        name: str,
-        schema_hash: str,
+        context: FieldContext,
+        field: PydanticField[Any],
         previous_schema_hash: str | None = None,
         forwards_defaults: MutableMapping[str, Any] | None = None,
-        backwards_defaults: MutableMapping[str, Any] | None = None,
-        forwards_transform: DataTransformer | None = None,
-        backwards_transform: DataTransformer | None = None,
-        override_fields: list[str] | Literal["*"] | None = None,
     ) -> AlterPydantic:
         """
-        Build an `AlterPydantic` for `model`, recording its schema
-        under `schema_hash` unless this is a dry run.
+        Build an `AlterPydantic` to `field`'s current schema, recording the
+        schema unless this is a dry run.
+
+        Args:
+            context: Where the field is.
+            field: The field as the models have it now.
+            previous_schema_hash: The schema the rows hold now, if any.
+            forwards_defaults: Values to backfill on the way forwards.
+
+        Returns:
+            The operation.
         """
 
+        schema_hash = field.current_schema
         operation = AlterPydantic(
-            model_name,
-            name,
+            context.model_name,
+            context.field_name,
             schema_hash,
             previous_schema_hash=previous_schema_hash,
             forwards_defaults=forwards_defaults,
-            backwards_defaults=backwards_defaults,
-            forwards_transform=forwards_transform,
-            backwards_transform=backwards_transform,
-            override_fields=override_fields,
         )
-        if not self.questioner.dry_run:
-            # `operation.model_name`, not `model_name`: the schema file has to
-            # land under the name `_process_database` will look it up by, and
-            # that one comes off a lower-cased `model._meta.model_name`. A
-            # `CreateModel` hands its name over in camel case.
-            manager = SchemaManager(app_label, operation.model_name, name)
-            manager.ensure_version(schema_hash, model)
-
-        # in theory, we can add dependency on field creation
-        # pyrefly: ignore[missing-attribute]  # django reads it off the operation; nothing declares it
-        operation._auto_deps = []
+        if not context.dry_run:
+            SchemaManager(context.app_label).ensure_version(schema_hash, field.inner_model)
         return operation
 
-    def detect_schema_change(self) -> dict[str, list[AlterPydantic]]:
-        """
-        Find every `PydanticField` whose schema hash changed and build
-        an `AlterPydantic` for each.
-
-        Fields on newly-created models are skipped here — those are
-        handled by `generate_pydantic_operations` right after their
-        `CreateModel`. Has to walk every model in `to_state`, since
-        fields aren't indexed by type anywhere the autodetector already
-        iterates.
-        """
-
-        result: dict[str, list[Any]] = {}
-
-        for (app_label, model_name), model_state in self.to_state.models.items():
-            # check if app_label was set in makemigrations command
-            if self.questioner.specified_apps and app_label not in self.questioner.specified_apps:
-                continue
-
-            for field_name, field in model_state.fields.items():
-                if not isinstance(field, PydanticField):
-                    continue
-
-                new_hash = field.current_schema
-                # field or model itself may not exist before
-                old_model = self.from_state.models.get((app_label, model_name), None)
-                if old_model is None:
-                    # AlterPydantic is handled via inject_after_createmodel
-                    continue
-
-                old_hash = getattr(old_model.fields.get(field_name), "_schema_hash", None) if old_model else None
-
-                if old_hash == new_hash:
-                    continue
-
-                forwards_defaults = (
-                    self._ask_defaults(model=field.inner_model, model_name=model_name, field_name=field_name)
-                    if old_hash is not None
-                    else {}
-                )
-
-                result.setdefault(app_label, []).append(
-                    self.create_alter_pydantic(
-                        app_label,
-                        field.inner_model,
-                        model_name=model_name,
-                        name=field_name,
-                        schema_hash=new_hash,
-                        previous_schema_hash=old_hash,
-                        forwards_defaults=forwards_defaults,
-                    )
-                )
-        return result
-
-    def _ask_defaults(self, model: type[pydantic.BaseModel], model_name: str, field_name: str) -> dict[str, Any]:
+    @staticmethod
+    def _ask_defaults(context: FieldContext, model: type[pydantic.BaseModel]) -> dict[str, Any]:
         """
         Interactively prompt for a default value for each of `model`'s
         required fields.
@@ -926,10 +813,11 @@ class PydanticAwareAutodetector(MigrationAutodetector):
         would be no one to answer the prompts.
         """
 
-        if not isinstance(self.questioner, InteractiveMigrationQuestioner):
+        if not isinstance(context.questioner, InteractiveMigrationQuestioner):
             return {}
 
-        q: InteractiveMigrationQuestioner = self.questioner
+        q: InteractiveMigrationQuestioner = context.questioner
+        model_name, field_name = context.model_name, context.field_name
 
         required = [name for name, info in model.model_fields.items() if info.is_required()]
         if not required:

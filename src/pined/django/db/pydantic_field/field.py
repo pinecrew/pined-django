@@ -45,6 +45,10 @@ class PydanticField[T: pydantic.BaseModel](models.JSONField):
 
     __module__ = "pined.django.db.models"
 
+    # `manage.py check` insists on a generator for it: without one, a schema
+    # change gets no `AlterPydantic`, and nothing says so.
+    requires_migration_generator = True
+
     def __init__(  # noqa: PLR0913, PLR0917
         self,
         model: type[T],

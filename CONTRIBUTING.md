@@ -27,10 +27,12 @@ the library is used, `*args`/`**kwargs` are the same call ruff declines to
 annotate through `ANN002`/`ANN003`, and `implicit-any-lambda` fires on every
 lambda there is rather than on any particular one.
 
-What is left carries a `# pyrefly: ignore[rule]` and a reason: a private django
-API the autodetector hooks into, a stub missing a method every user model has, a
-union built at runtime out of forward-reference names. There are six; a seventh
-wants the same treatment, or a fix.
+What is left carries a `# pyrefly: ignore[rule]` and a reason: a descriptor
+that reads back as a method, a stub missing a method every user model has, a
+union built at runtime out of forward-reference names. There are four; a fifth
+wants the same treatment, or a fix. The private django API the migration
+generators hook into is reached through `cast("Any", ...)` and `setattr`
+instead, with the reason beside each.
 
 `examples/` is a settings module that runs:
 
@@ -41,14 +43,14 @@ DJANGO_SETTINGS_MODULE=examples.settings python -m django check
 `tests/testapp/` is a django app whose migration chain walks a
 `PydanticField` through five versions of its pydantic model, one
 `AlterPydantic` feature per migration. Each schema the chain references is
-committed beside it as `_schema_<model>__<field>.json`, and the shapes
+committed beside it in `_pydantic_schemas.json`, and the shapes
 those hashes stand for are kept as classes in `tests/testapp/schema_history.py`
 — a pydantic release that changes `model_json_schema()` fails there, with
 the fix being to regenerate both.
 
-`tests/no_pydantic/` is the install with neither extra: the commands falling
-through to django's own, and every module behind an extra naming the extra it
-wants. It skips itself wherever `pydantic` is importable, and `pydantic` only
+`tests/no_pydantic/` is the install with neither extra: the default migration
+generator staying out of the way, and every module behind an extra naming the
+extra it wants. It skips itself wherever `pydantic` is importable, and `pydantic` only
 ever arrives with an extra, so:
 
 ```bash

@@ -18,7 +18,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.sessions",
     "django.contrib.admin",
-    # Shadows django's own `makemigrations`/`migrate` with the pydantic-aware ones.
+    # Wraps django's migration autodetector with the `PydanticField` generator.
     "pined.django",
     "tests.testapp",
 ]

@@ -1,11 +1,13 @@
 """
-`PydanticAwareAutodetector` — the part that notices a schema changed.
+`PydanticFieldGenerator` — the part that notices a schema changed.
+
+Django's own `MigrationAutodetector` is what runs: the `pined.django` app
+wraps it with the registered generators when it is ready.
 
 Everything here runs on hand-built states with a dry-run questioner, so no
 database is touched and no schema file is written.
 """
 
-import inspect
 import pathlib
 from typing import Any
 
@@ -13,12 +15,14 @@ import pytest
 from django.db import models
 from django.db.migrations import AddField, CreateModel
 from django.db.migrations.autodetector import MigrationAutodetector
+from django.db.migrations.graph import MigrationGraph
 from django.db.migrations.questioner import NonInteractiveMigrationQuestioner
 from django.db.migrations.state import ModelState, ProjectState
 
+from pined.django.db.autodetector import FieldContext
 from pined.django.db.migrations import AlterPydantic
 from pined.django.db.models import PydanticField
-from pined.django.db.pydantic_field.migrations import PydanticAwareAutodetector
+from pined.django.db.pydantic_field.migrations import PydanticFieldGenerator
 from pined.django.db.pydantic_field.schema import SchemaManager
 from tests.testapp.schemas import Metadata
 
@@ -102,7 +106,7 @@ def test_what_the_autodetector_notices(
     """
 
     questioner = NonInteractiveMigrationQuestioner(dry_run=True, **questioner_kwargs)
-    detector = PydanticAwareAutodetector(project(before), project(after), questioner)
+    detector = MigrationAutodetector(project(before), project(after), questioner)
 
     changes = detector._detect_changes()
     operations = [operation for migration in changes.get("otherapp", []) for operation in migration.operations]
@@ -113,39 +117,15 @@ def test_what_the_autodetector_notices(
     ] == expected
 
 
-def test_the_hook_it_all_hangs_on_is_still_there() -> None:
-    """
-    `_sort_migrations` is django's, private, and load-bearing here.
-
-    There is no public seam for adding operations after the generators have
-    run and before migrations are built out of them, so this overrides the
-    method that sits between the two. The bet is that django keeps it, and
-    keeps calling it from `_detect_changes` — see the comment above the
-    override for why it looked like the safest one to take.
-
-    The tests around this one would fail either way; this one says which
-    bet came due, and it is what the django matrix in CI is for.
-    """
-
-    hook = getattr(MigrationAutodetector, "_sort_migrations", None)
-
-    assert hook is not None, "django dropped `_sort_migrations`; find another seam before the migrations are built"
-    assert set(inspect.signature(hook).parameters) == {"self"}
-    assert "_sort_migrations" in inspect.getsource(MigrationAutodetector._detect_changes), (
-        "`_detect_changes` no longer calls `_sort_migrations`, so nothing calls the override either"
-    )
-
-
 def test_defaults_are_not_asked_for_without_anyone_to_ask() -> None:
     """
     Outside an interactive run there is nobody to answer the prompts.
     """
 
-    detector = PydanticAwareAutodetector(
-        ProjectState(), ProjectState(), NonInteractiveMigrationQuestioner(dry_run=True)
-    )
+    detector = MigrationAutodetector(ProjectState(), ProjectState(), NonInteractiveMigrationQuestioner(dry_run=True))
+    context = FieldContext(detector, "otherapp", "terminal", "metadata", "terminal", "metadata")
 
-    assert detector._ask_defaults(Metadata, "terminal", "metadata") == {}
+    assert PydanticFieldGenerator._ask_defaults(context, Metadata) == {}
 
 
 def test_a_real_run_records_the_schema(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
@@ -155,9 +135,45 @@ def test_a_real_run_records_the_schema(monkeypatch: pytest.MonkeyPatch, tmp_path
 
     monkeypatch.setattr(SchemaManager, "basedir", property(lambda _self: tmp_path))
     questioner = NonInteractiveMigrationQuestioner(dry_run=False)
-    detector = PydanticAwareAutodetector(ProjectState(), project({}), questioner)
+    detector = MigrationAutodetector(ProjectState(), project({}), questioner)
 
     detector._detect_changes()
 
-    assert SchemaManager("otherapp", "terminal", "metadata").version_exists(CURRENT_HASH)
-    assert (tmp_path / "_schema_terminal__metadata.json").exists()
+    assert SchemaManager("otherapp").version_exists(CURRENT_HASH)
+    assert (tmp_path / "_pydantic_schemas.json").exists()
+
+
+def test_a_renamed_field_migrates_from_the_schema_it_had(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    """
+    A rename is no new field: the rows keep the schema they had. The
+    schema file is the app's, so nothing in it has to follow the name.
+    """
+
+    monkeypatch.setattr(SchemaManager, "basedir", property(lambda _self: tmp_path))
+
+    before = project({"schema_hash": "stale"})
+    after = ProjectState()
+    field = PydanticField(Metadata, null=True, default=None)
+    after.add_model(ModelState("otherapp", "Terminal", [("id", models.AutoField(primary_key=True)), ("meta", field)]))
+    questioner = NonInteractiveMigrationQuestioner(defaults={"ask_rename": True}, dry_run=False)
+
+    changes = MigrationAutodetector(before, after, questioner)._detect_changes()
+    operations = [operation for migration in changes["otherapp"] for operation in migration.operations]
+
+    assert [type(operation).__name__ for operation in operations] == ["RenameField", "AlterPydantic"]
+    assert (operations[1].name, operations[1].previous_schema_hash) == ("meta", "stale")
+
+
+def test_migrate_asking_for_changes_writes_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """
+    `migrate` builds an autodetector with no questioner of its own, which
+    leaves `dry_run` unset. That is no permission to write.
+    """
+
+    monkeypatch.setattr(SchemaManager, "basedir", property(lambda _self: tmp_path))
+
+    MigrationAutodetector(ProjectState(), project({})).changes(graph=MigrationGraph())
+
+    assert list(tmp_path.iterdir()) == []

@@ -3,7 +3,7 @@ Every shape `schemas.Metadata` has had, kept as classes.
 
 Nothing imports these at runtime — the migrations reference schema
 hashes, and the schemas themselves live in
-`migrations/_schema_terminal__metadata.json`. They exist so a test can
+`migrations/_pydantic_schemas.json`. They exist so a test can
 assert those hashes still describe these shapes: a pydantic release that
 changes `model_json_schema()` would otherwise surface as a `KeyError`
 somewhere deep in a data migration.

@@ -43,7 +43,7 @@ pip install "pined-django[settings]"        # pydantic-settings, dj-database-url
 pip install "pined-django[pydantic-field]"  # pydantic, json-schema-to-pydantic
 ```
 
-Add the app to reach the management commands:
+Add the app for the management commands and the migration generators:
 
 ```python
 INSTALLED_APPS = [..., "pined.django"]
@@ -639,14 +639,20 @@ raises `pined.django.E001`.
 
 ### `pined.django.db.migrations`
 
-The bundled `makemigrations` and `migrate` management commands swap in an
-autodetector that notices a Pydantic model changing shape and writes
-`AlterPydantic`. They are what `"pined.django"` in `INSTALLED_APPS` provides,
-and they fall through to Django's own commands when `pydantic` is not installed.
+Django's own `makemigrations` notices a Pydantic model changing shape and
+writes `AlterPydantic`, once `"pined.django"` is in `INSTALLED_APPS`. That is
+the default migration generator for `PydanticField` at work — see
+[`pined.django.db.autodetector`](#pineddjangodbautodetector). A field or model
+renamed in the same run keeps its schema history: the operation migrates from
+the schema the rows hold, under the new name.
 
-Each field's schema versions are kept in a `_schema_<model>__<field>.json`
-beside that app's migrations, keyed by hash. It is how an old shape and a new
-one can both be reconstructed later, so commit it along with the migration.
+Each app's schema versions are kept in one `_pydantic_schemas.json` beside its
+migrations, keyed by hash. It is how an old shape and a new one can both be
+reconstructed later, so commit it along with the migration. The hash alone says
+which shape it stands for, so renaming a field or a model moves nothing in the
+file. The `_schema_<model>__<field>.json` files that earlier releases wrote are
+still read; the next schema saved carries their content into the app's file,
+after which they can be deleted.
 
 A "change of shape" is whatever changes what the model accepts: fields added,
 removed or retyped, defaults, constraints, aliases, `extra`. Renaming the model,
@@ -731,6 +737,78 @@ value, not that it holds an empty one, so neither the defaults nor
 there is a decision about data rather than about schema. Write a `RunPython`
 ahead of the operation where that is what you mean.
 
+### `pined.django.db.autodetector`
+
+Django's migration autodetector writes operations only for what a field's
+`deconstruct()` says, and has no public way to add operations of one's own. Once
+`"pined.django"` is in `INSTALLED_APPS`, the autodetector also hands every field
+of a registered type to that type's generator. It is Django's own autodetector
+that does this, wrapped when the app is ready, so `makemigrations`, `migrate`,
+any command or autodetector a third-party app brings, and a test that builds an
+autodetector by hand all see the same operations.
+
+Generators are registered per field type, in the settings:
+
+```python
+PINED_MIGRATION_GENERATORS = {
+    "myapp.fields.EncryptedField": "myapp.migration_generators.EncryptedGenerator",
+    # switch off a generator a field type has by default
+    "pined.django.db.models.PydanticField": None,
+}
+```
+
+The setting is merged over the defaults, of which there is one: `PydanticField`
+to the generator that writes `AlterPydantic`. A default whose field type does
+not import — `PydanticField` without the `pydantic-field` extra — is skipped. A
+field type is served by the generator of the closest registered class in its
+MRO, so a subclass of `PydanticField` needs no entry of its own.
+
+A generator subclasses `MigrationGenerator`, and returns the operations to add
+from any of three methods:
+
+```python
+from pined.django.db.autodetector import FieldContext, MigrationGenerator
+
+
+class EncryptedGenerator(MigrationGenerator):
+    # a new field: on a new model, added, or changed into this type
+    def created(self, context: FieldContext, field):
+        return [Encrypt(context.model_name, context.field_name)]
+
+    # a field on both sides of the run, changed or not, renamed or not
+    def altered(self, context: FieldContext, old, new):
+        if old.key_id == new.key_id:
+            return []
+        return [Reencrypt(context.model_name, context.field_name, old.key_id, new.key_id)]
+
+    # a field going away: removed, deleted with its model, or changed into another type
+    def removed(self, context: FieldContext, field):
+        return [Decrypt(context.model_name, context.field_name)]
+```
+
+Operations land in the field's app and are ordered by Django's own sort, with
+dependencies on Django's operations for the same field. From `created`: after
+the `CreateModel`, `AddField` or `AlterField` that brings the field in. From
+`altered`: after the field's `AlterField` and `RenameField`, if any. From
+`removed`: before the `RemoveField`, `DeleteModel` or `AlterField` that takes
+the field away, while its data is still there. All of them come after a
+`RenameModel` of the field's model, and the operations of one call keep their
+order.
+
+`context` carries the app label, the model and field names in force where the
+operations land, the names before the run — they differ for a rename — the
+questioner, and `dry_run`, which is true for any run but a `makemigrations` that
+writes files. One generator instance serves a whole run.
+
+`manage.py check` reports three things here:
+
+- `pined.django.E003`: a field type sets `requires_migration_generator = True`,
+  and nothing is registered for it. `PydanticField` does; an entry of `None` is
+  an answer too.
+- `pined.django.E004`: an entry of the setting does not import.
+- `pined.django.E005`: generators are registered, but this version of Django no
+  longer has one of the private methods the wraps go on.
+
 ### Management commands
 
 Available once `"pined.django"` is in `INSTALLED_APPS`.
@@ -811,12 +889,6 @@ whose start-up sequence and workers run as different users — no per-user
 directory can serve both. `--path` overrides even that, which a
 `settings.configure()` setup needs, since that leaves no settings module to name
 the file after.
-
-#### `makemigrations`, `migrate`
-
-Django's own, with the `PydanticField` autodetector in front. Be aware that any
-`pydantic` in the environment turns it on; without one, the commands are
-Django's, unchanged.
 
 ### `pined.django.logging`
 

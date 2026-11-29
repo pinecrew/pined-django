@@ -26,7 +26,6 @@ MIGRATIONS = (
     "0006_device_metadata",
     "0007_device_revalidate",
 )
-SCHEMA_FILES = ("_schema_terminal__metadata.json", "_schema_device__metadata.json")
 
 
 class Shape(pydantic.BaseModel):
@@ -58,17 +57,46 @@ def manager(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> SchemaMa
     """
 
     monkeypatch.setattr(SchemaManager, "basedir", property(lambda _self: tmp_path))
-    return SchemaManager("testapp", "terminal", "metadata")
+    return SchemaManager("testapp")
 
 
-def test_a_field_gets_an_empty_file_of_its_own(manager: SchemaManager, tmp_path: pathlib.Path) -> None:
+def test_a_look_writes_nothing(manager: SchemaManager, tmp_path: pathlib.Path) -> None:
     """
-    One file per model and field, created on the first look.
+    An app with no versions yet has none, and still no file.
     """
 
-    assert manager.get_filename() == "_schema_terminal__metadata.json"
+    assert manager.file == tmp_path / "_pydantic_schemas.json"
     assert manager.versions == {}
-    assert (tmp_path / "_schema_terminal__metadata.json").read_text() == "{}"
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("manager")
+def test_the_legacy_files_are_read_and_carried_over(tmp_path: pathlib.Path) -> None:
+    """
+    A file per model and field, as earlier releases wrote, is still read,
+    and the first version saved takes its content into the app's file.
+    """
+
+    (tmp_path / "_schema_terminal__metadata.json").write_text('{"old": {"type": "object"}}')
+    (tmp_path / "_schema_device__metadata.json").write_text('{"older": {"type": "array"}}')
+
+    loaded = SchemaManager("testapp")
+    loaded.save_version(Shape)
+
+    assert {"old", "older"} <= set(loaded.versions)
+    assert {"old", "older"} <= set(json.loads(loaded.file.read_text()))
+
+
+def test_a_new_app_gets_its_directory(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """
+    Saving into an app with no migrations directory yet creates it.
+    """
+
+    monkeypatch.setattr(SchemaManager, "basedir", property(lambda _self: tmp_path / "migrations"))
+
+    SchemaManager("testapp").save_version(Shape)
+
+    assert (tmp_path / "migrations" / "_pydantic_schemas.json").exists()
 
 
 def test_a_version_is_saved_once(manager: SchemaManager) -> None:
@@ -81,7 +109,7 @@ def test_a_version_is_saved_once(manager: SchemaManager) -> None:
     saved = manager.file.read_text()
 
     assert manager.version_exists(model_hash)
-    assert SchemaManager("testapp", "terminal", "metadata").version_exists(model_hash)
+    assert SchemaManager("testapp").version_exists(model_hash)
 
     manager.ensure_version(model_hash, Shape)
 
@@ -134,7 +162,7 @@ def test_get_model_rebuilds_the_shape(manager: SchemaManager) -> None:
     model_hash, _ = SchemaManager.generate_model_hash(Shape)
     manager.save_version(Shape)
 
-    rebuilt = manager.get_model(model_hash)
+    rebuilt = manager.get_model(model_hash, "terminal.metadata")
 
     assert set(rebuilt.model_fields) == {"required", "optional"}
     assert rebuilt.model_fields["required"].is_required()
@@ -162,7 +190,7 @@ def test_get_model_rebuilds_a_union_root_as_a_union(manager: SchemaManager) -> N
     model_hash, _ = SchemaManager.generate_model_hash(Pet)
     manager.save_version(Pet)
 
-    rebuilt = manager.get_model(model_hash)
+    rebuilt = manager.get_model(model_hash, "terminal.metadata")
 
     assert not hasattr(rebuilt, "model_validate")
     assert pydantic.TypeAdapter(rebuilt).validate_python({"kind": "dog"}).kind == "dog"
@@ -240,7 +268,7 @@ def test_get_model_rebuilds_a_recursive_shape(
     model_hash, _ = SchemaManager.generate_model_hash(model)
     manager.save_version(model)
 
-    rebuilt = pydantic.TypeAdapter(manager.get_model(model_hash))
+    rebuilt = pydantic.TypeAdapter(manager.get_model(model_hash, "terminal.metadata"))
 
     assert rebuilt.dump_python(rebuilt.validate_python(data)) == model.model_validate(data).model_dump()
 
@@ -254,7 +282,10 @@ def test_the_builder_leaves_a_plain_shape_as_the_library_builds_it(manager: Sche
     manager.save_version(Shape)
     titled = {"title": "terminal.metadata", **schema}
 
-    assert manager.get_model(model_hash).model_json_schema() == create_model(titled).model_json_schema()
+    assert (
+        manager.get_model(model_hash, "terminal.metadata").model_json_schema()
+        == create_model(titled).model_json_schema()
+    )
 
 
 def alter_operations() -> list[AlterPydantic]:
@@ -276,10 +307,7 @@ def committed_schemas() -> dict[str, Any]:
     """
 
     basedir = pathlib.Path(__file__).parents[1] / "testapp" / "migrations"
-    versions: dict[str, Any] = {}
-    for name in SCHEMA_FILES:
-        versions |= json.loads((basedir / name).read_text())
-    return versions
+    return json.loads((basedir / SchemaManager.FILE_NAME).read_text())
 
 
 def test_the_committed_chain_agrees_with_the_history() -> None:

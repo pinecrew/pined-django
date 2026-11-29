@@ -2,8 +2,8 @@
 What the package does with the optional extras left out.
 
 `pip install pined-django` pulls in nothing but django, and the README
-promises two things for that install: the management commands fall through
-to django's own, and anything needing an extra says which one. No other
+promises two things for that install: the migration generators stay out of
+the way, and anything needing an extra says which one. No other
 cell of the matrix can see either — they all install everything.
 
 Every test here is skipped when `pydantic` is importable, so the file is
@@ -14,21 +14,29 @@ import importlib
 from importlib.util import find_spec
 
 import pytest
-from django.core.management import call_command, load_command_class
+from django.core.management import call_command, get_commands
+
+from pined.django.db import autodetector
 
 pytestmark = pytest.mark.skipif(find_spec("pydantic") is not None, reason="pydantic is installed")
 
 
 @pytest.mark.parametrize("name", ["makemigrations", "migrate"])
-def test_the_command_falls_through_to_django(name: str) -> None:
+def test_the_command_is_djangos_own(name: str) -> None:
     """
-    With no autodetector to add, django's own command is what
-    `"pined.django"` in `INSTALLED_APPS` ends up providing.
+    `"pined.django"` in `INSTALLED_APPS` provides no command of that name.
     """
 
-    command = load_command_class("pined.django", name)
+    assert get_commands()[name] == "django.core"
 
-    assert type(command).__module__ == f"django.core.management.commands.{name}"
+
+def test_the_default_generator_stays_out() -> None:
+    """
+    `PydanticField` does not import, so its default entry is skipped rather
+    than reported.
+    """
+
+    assert autodetector.registry().entries == {}
 
 
 def test_the_app_still_checks_out() -> None:
