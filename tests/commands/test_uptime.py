@@ -12,8 +12,8 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import override_settings
 
-from pined.django.management.commands import uptime
-from pined.django.management.commands.uptime import DIRECTORY, get_file_name, get_runtime_dir
+from pined.django.utils import uptime
+from pined.django.utils.uptime import DIRECTORY, get_file_name, get_runtime_dir, get_uptime
 
 
 def run(*arguments: str) -> str:
@@ -169,3 +169,20 @@ def test_filename_only_prints(tmp_path: pathlib.Path) -> None:
         assert run("--filename").strip() == str(stamp)
 
     assert not stamp.parent.exists()
+
+
+def test_get_uptime_reads_without_stamping(tmp_path: pathlib.Path) -> None:
+    """
+    A healthcheck asks; it does not start the clock.
+    """
+
+    stamp = tmp_path / "never" / "uptime"
+
+    assert get_uptime(stamp) is None
+    assert not stamp.parent.exists()
+
+    stamp.parent.mkdir()
+    stamp.touch()
+    os.utime(stamp, (time.time() - 3600, time.time() - 3600))
+
+    assert 3600 <= get_uptime(stamp).total_seconds() < 3660

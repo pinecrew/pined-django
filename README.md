@@ -22,8 +22,8 @@ still give you a headache?
   request.
 - **Pydantic models in the database.** A field that gives back validated
   instances — and writes its own data migrations when the model changes shape.
-- **Commands the start-up sequence needs.** Chain commands, create the
-  superuser, measure uptime that outlives a worker.
+- **Commands the start-up sequence needs.** Chain commands, wait for the
+  database, create the superuser, measure uptime that outlives a worker.
 - **The small things.** Logger names worth grepping, admin ordering, control
   over related-field widgets.
 
@@ -235,7 +235,7 @@ still takes the data.
 
 ### Management commands
 
-Three commands for the part of a deployment that lives outside Django: the
+Four commands for the part of a deployment that lives outside Django: the
 entrypoint script.
 
 `chain` runs commands in sequence — Django's own or the shell's — so a container
@@ -243,6 +243,15 @@ entrypoint is one line instead of a script:
 
 ```bash
 python manage.py chain --manage 'migrate --noinput' --shell 'npm run build'
+```
+
+`wait_for_db` holds the sequence until every database and cache answers, so it
+doesn't race the containers it depends on. `--migrations` waits for another
+container's `migrate` too, for a worker that starts beside the application:
+
+```bash
+python manage.py wait_for_db --timeout 60
+python manage.py wait_for_db --migrations
 ```
 
 `create_admin` creates the superuser from flags instead of a prompt, so it can
@@ -261,11 +270,20 @@ python manage.py uptime -s      # at the top of the sequence
 python manage.py uptime         # 4 days, 1:04:35.271442 — cheap enough for a healthcheck
 ```
 
+A healthcheck view reads the same number without the command:
+
+```python
+from pined.django.utils.uptime import get_uptime
+
+get_uptime()  # timedelta(days=4, seconds=3875), or None before the first stamp
+```
+
 Together, a whole start-up sequence. `--allow-failure` marks a step that is
 allowed to fail — here, a warm-up nobody should be woken up over:
 
 ```bash
 python manage.py chain \
+    --manage 'wait_for_db --timeout 60' \
     --manage 'migrate --noinput' \
     --manage 'collectstatic --noinput' \
     --manage 'create_admin -u $ADMIN_USER -p $ADMIN_PASSWORD -e $ADMIN_EMAIL' \
@@ -836,6 +854,31 @@ an error and stops the chain — `--password $ADMIN_PASSWORD` becoming
 `${NAME:-}` when the empty string is the one you meant. Shell commands get all
 of this from the shell itself.
 
+#### `wait_for_db`
+
+```bash
+python manage.py wait_for_db
+python manage.py wait_for_db --database default --cache default --timeout 60
+python manage.py wait_for_db --migrations
+```
+
+Connects to every database in `DATABASES` and reads from every cache in
+`CACHES`, retrying each until it answers. `--database` and `--cache` name the
+aliases to check instead, each repeatable; naming one kind leaves the other at
+its default.
+
+`--migrations` also waits until no migration is left to apply, on the aliases
+given after it, or on `default` when none is. It is for a process that starts
+beside the one running `migrate` — a task worker, say — and must not touch
+tables still being changed.
+
+It waits forever unless `--timeout` gives the seconds to wait in all, after
+which it fails with the last reason. `--interval` sets the pause between
+attempts, one second by default. Only errors that waiting can fix are retried:
+for a database, the ones Django wraps the driver's in; a missing driver or a
+wrong `ENGINE` fails at once. System checks are skipped, since they may need the
+database this is waiting for.
+
 #### `create_admin`
 
 ```bash
@@ -890,6 +933,10 @@ whose start-up sequence and workers run as different users — no per-user
 directory can serve both. `--path` overrides even that, which a
 `settings.configure()` setup needs, since that leaves no settings module to name
 the file after.
+
+`pined.django.utils.uptime.get_uptime(path=None)` returns the same number as a
+`timedelta`, or `None` when nothing has stamped the file. It only reads: no file
+or directory is created or checked.
 
 ### `pined.django.logging`
 
