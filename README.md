@@ -328,15 +328,16 @@ class BookAdmin(admin.ModelAdmin):
 
 ### Utilities
 
-`get_nested` digs a value out of a payload whose shape you don't control — or
-one you would rather not wrap in `if...else` and `try...except` to reach. A
-single path walks dicts by key, lists by index and objects by attribute, in any
-combination, and `default` comes back at the first step that doesn't resolve.
-Think of it as a *Maybe* chain over the whole path, with `default` where it
-gives out:
+`Wrap` digs a value out of a payload whose shape you don't control — or one you
+would rather not wrap in `if...else` and `try...except` to reach. A path is
+plain attribute and item access, walking dicts by key, sequences by index and
+objects by attribute, in any combination. Think of it as a *Maybe* chain: once a
+step doesn't resolve, the rest are skipped and `unwrap` hands back the default:
 
 ```python
-get_nested(payload, "data", "items", 0, "name", default="")
+Wrap(payload).data.items[0].name.unwrap("")
+Wrap(payload).data.tags.map(", ".join).unwrap()
+Wrap(payload).get(*"data.items.0.name".split(".")).unwrap()
 ```
 
 `JSONEncoder` is Django's own with two habits fixed: Pydantic models serialize
@@ -953,12 +954,24 @@ never mentioned it. This one does not answer to the keyword at all — escaping 
 ### `pined.django.utils.nested`
 
 ```python
-get_nested(obj, *path, default=None)
+Wrap(value)
 ```
 
-Walks `path` through dicts by key, lists by index and objects by attribute, in
-any combination, returning `default` at the first step that doesn't resolve. For
-payloads whose shape you don't control.
+A path into `value`. `.name` and `["name"]` both take one step: a dict by key, a
+sequence by index (also written as a string, `"0"`), anything else by attribute.
+Strings and bytes are never indexed. Every step returns a new `Wrap`.
+
+- `.get(*path)` takes the steps of a built path in turn. It has no default: a
+  second argument is a second step.
+- `.map(func)` applies `func` to the value reached so far. A call that raises
+  counts as a step that doesn't resolve, and the exception is logged as a
+  warning to `pined.django.wrap`.
+- `.unwrap(default=None)` ends the path: the value, or `default` if a step
+  didn't resolve. A `None` that is really there is returned as `None`.
+
+A key named like a method of `Wrap` (`get`, `map`, `unwrap`), or a dunder, is
+reached by item: `Wrap(payload)["map"]`. A `Wrap` cannot be iterated or tested
+with `in`; unwrap it first.
 
 ## License
 

@@ -8,6 +8,11 @@ tags.
 
 ### Added
 
+- `pined.django.utils.nested.Wrap`, a path into a payload written as attribute
+  and item access: `Wrap(payload).data.items[0].name.unwrap("")`. Unlike
+  `get_nested`, it indexes any sequence, not only lists, and transforms the
+  value along the way with `.map(func)`. An exception `func` raises is logged
+  to `pined.django.wrap`.
 - Migration generators per field type, registered in the new
   `PINED_MIGRATION_GENERATORS` setting. A generator subclasses
   `pined.django.db.autodetector.MigrationGenerator` and returns the operations a
@@ -37,6 +42,8 @@ tags.
 
 ### Removed
 
+- `get_nested`, replaced by `Wrap`: `get_nested(obj, *path, default=d)` is
+  `Wrap(obj).get(*path).unwrap(d)`.
 - The `makemigrations` and `migrate` commands of `pined.django`, with
   `PydanticAwareAutodetector` behind them. Django's own commands do the same
   now.
