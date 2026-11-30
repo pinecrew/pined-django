@@ -1,79 +1,4 @@
-[project]
-name = "pined-django"
-dynamic = ["version"]
-description = "The missing pieces of Django, for perfectionists with deadlines"
-readme = "README.md"
-authors = [
-    { name = "citrux", email = "369565@gmail.com" },
-    { name = "illaech", email = "illaech@gmail.com" }
-]
-requires-python = ">=3.12"
-license = "MIT"
-license-files = ["LICENSE"]
-keywords = [
-    "django",
-    "settings",
-    "pydantic",
-    "management-commands",
-    "migrations",
-    "admin",
-    "logging",
-]
-classifiers = [
-    "Development Status :: 3 - Alpha",
-    "Environment :: Web Environment",
-    "Framework :: Django",
-    "Framework :: Django :: 5.2",
-    "Framework :: Django :: 6.0",
-    "Framework :: Django :: 6.1",
-    "Intended Audience :: Developers",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.14",
-    "Topic :: Internet :: WWW/HTTP",
-    "Topic :: Software Development :: Libraries :: Python Modules",
-    "Typing :: Typed",
-]
-dependencies = [
-    "django>=5.2",
-]
-
-[project.urls]
-Homepage = "https://github.com/pinecrew/pined-django"
-Repository = "https://github.com/pinecrew/pined-django"
-Issues = "https://github.com/pinecrew/pined-django/issues"
-Changelog = "https://github.com/pinecrew/pined-django/blob/main/CHANGELOG.md"
-
-[project.optional-dependencies]
-pydantic-field = [
-    # 2.11.4 is where pydantic began allowing the `create_model(__base__=...,
-    # __config__=...)` that `json-schema-to-pydantic` calls. The schema
-    # fingerprint is written into migration files, so every version supported
-    # here has to agree on it — see the shape table in
-    # `tests/db/test_fingerprint.py`, and `SchemaManager.normalize` for the
-    # `Decimal` pattern that 2.12 and 2.13 alone render.
-    "pydantic>=2.11.4",
-    # Pinned: `pydantic_field/builder.py` fixes two of its bugs through the
-    # builder's private state, which any release may move — or fix. Check
-    # whether the new version still needs that module before moving this.
-    "json-schema-to-pydantic==0.5.0",
-]
-settings = [
-    # 2.2.0 is where `parse()` learned `disable_server_side_cursors`, which
-    # `components.Database` passes on every call.
-    "dj-database-url>=2.2.0",
-    # 2.10 is where pydantic learned to resolve a PEP 695 `type` alias, which
-    # is what `Unset[T]` is; on 2.9 `UnsetType` inside it is an unknown type.
-    "pydantic>=2.10",
-    "pydantic-settings>=2.0.3",
-]
-
 [dependency-groups]
-# No `pydantic` here: both extras require it, so `uv sync` on its own is the
-# install with neither — which is what `test-bare` needs.
-#
 # Pinned, unlike everything a project installs: the tools decide what a red
 # build means, and a linter or a type checker that moved on its own turns
 # every branch red at once for a reason no branch caused. What the package
@@ -81,7 +6,6 @@ settings = [
 # direct)` is what holds it to it.
 dev = [
     "django-stubs==6.1.0",
-    "django-test-migrations==1.6.0",
     "poethepoet==0.48.0",
     "pyrefly==1.2.0",
     "pytest==9.1.1",
@@ -90,24 +14,8 @@ dev = [
     "ruff==0.16.5",
 ]
 
-
-[build-system]
-# hatchling, for `hatch-vcs`: the version is whatever the tag says, and
-# `uv_build` has no dynamic version to offer.
-requires = ["hatchling", "hatch-vcs"]
-build-backend = "hatchling.build"
-
-[tool.hatch.version]
-source = "vcs"
-
-[tool.hatch.build.targets.wheel]
-# `pined` is a namespace package — the distribution owns `pined.django` only.
-packages = ["src/pined"]
-
-[tool.hatch.build.targets.sdist]
-# The package and its paperwork, as `uv_build` shipped. A source distribution
-# is not a snapshot of the repository, which is what hatchling defaults to.
-only-include = ["src", "README.md", "LICENSE"]
+[tool.uv.workspace]
+members = ["packages/*", "meta"]
 
 
 [tool.ruff]
@@ -117,7 +25,21 @@ output-format = "grouped"
 show-fixes = true
 # PEP 420 namespaces, with no `__init__.py` on purpose: the distributions share
 # them, and one such file would shadow every other distribution's modules.
-namespace-packages = ["src/pined", "src/pined/django", "src/pined/django/db"]
+namespace-packages = [
+    "packages/autodetector/src/pined",
+    "packages/autodetector/src/pined/django",
+    "packages/commands/src/pined",
+    "packages/commands/src/pined/django",
+    "packages/pydantic-field/src/pined",
+    "packages/pydantic-field/src/pined/django",
+    "packages/pydantic-field/src/pined/django/db",
+    "packages/settings/src/pined",
+    "packages/settings/src/pined/django",
+    "packages/utils/src/pined",
+    "packages/utils/src/pined/django",
+]
+# Each package's `src` for `pined`, and the package itself for its `tests`.
+src = ["packages/*/src", "packages/*"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -145,40 +67,13 @@ ignore = [
 ignore-variadic-names = true
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["PLR2004"]  # magic values are the point of an assert
-"tests/testapp/models.py" = ["DJ008"]  # nothing ever renders these
-"tests/testapp/migrations/*" = ["N999"]  # 0001_initial is not a valid module name
+".github/scripts/*" = ["INP001"]  # run by path from the workflows, never imported
+"packages/*/tests/**" = ["PLR2004"]  # magic values are the point of an assert
+"packages/pydantic-field/tests/testapp/models.py" = ["DJ008"]  # nothing ever renders these
+"packages/pydantic-field/tests/testapp/migrations/*" = ["N999"]  # 0001_initial is not a valid module name
 
 [tool.ruff.lint.flake8-type-checking]
 runtime-evaluated-base-classes = ["pydantic.BaseModel",]
-
-
-[tool.pytest.ini_options]
-DJANGO_SETTINGS_MODULE = "tests.conf"
-# `tests.conf` is resolved before collection puts the repo on the path.
-pythonpath = ["."]
-testpaths = ["tests"]
-addopts = "--strict-markers --strict-config"
-
-
-[tool.coverage.run]
-source = ["src/pined/django"]
-branch = true
-
-[tool.coverage.report]
-show_missing = true
-skip_covered = true
-# A ratchet, not a target: raise it when the number does.
-fail_under = 80
-exclude_also = [
-    "if TYPE_CHECKING:",
-    "@overload",
-    "raise NotImplementedError",
-    "^\\s*\\.\\.\\.$",
-    # The "optional extra is not installed" path. Covered by the `bare` CI
-    # cell, which runs `tests/no_pydantic` without a coverage report.
-    "^\\s*except ImportError",
-]
 
 
 # Reports, and changes nothing. `fix` is the other half, and the two are kept
@@ -189,6 +84,9 @@ sequence = [
     { cmd = "ruff format --check $target" },
     { cmd = "ruff check --no-fix $target" },
     { cmd = "pyrefly check" },
+    # hatchling takes no `license-files` from outside a package's directory,
+    # so each package ships a copy, and a copy is only ever as good as it is.
+    { shell = "for copy in packages/*/LICENSE meta/LICENSE; do cmp LICENSE \"$copy\" || exit 1; done" },
 ]
 args = [{ name = "target", default = ".", positional = true, multiple = true }]
 help = "Everything CI runs before the tests."
@@ -204,21 +102,52 @@ args = [
 ]
 help = "Reformats and applies what ruff can fix on its own."
 
-[tool.poe.tasks]
-test = "pytest"
-cov = "pytest --cov --cov-report=term-missing --cov-report=xml"
-# Wants `uv sync` rather than `uv sync --all-extras`; skips itself otherwise.
-test-bare = "pytest tests/no_pydantic --ds=tests.conf_no_pydantic"
+# Each package's tests — or one package's, when named. One pytest per package,
+# from its own directory: that is where its configuration is, and every package
+# has a `tests` of its own, which two in one process would have collide.
+[tool.poe.tasks.test]
+shell = """
+set -e
+for dir in packages/${package:-*}; do (cd "$dir" && pytest); done
+"""
+args = [{ name = "package", default = "", positional = true, help = "A directory under packages/." }]
+help = "The tests, one pytest per package."
 
+[tool.poe.tasks.cov]
+ref = "test ${package}"
+env = { PYTEST_ADDOPTS = "--cov --cov-report=term-missing --cov-report=xml" }
+args = [{ name = "package", default = "", positional = true, help = "A directory under packages/." }]
+help = "The tests, with coverage for each package against its own `fail_under`."
+
+# Built as they would be published — each wheel from its sdist — and thrown
+# away after: the point is what goes into them, not having them.
+[tool.poe.tasks.wheels]
+shell = """
+set -e
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+uv build --all-packages --quiet --out-dir "$out"
+python .github/scripts/check_wheels.py "$out"
+"""
+help = "Builds every wheel and fails on a namespace `__init__.py` or a file two of them ship."
 
 [tool.pyrefly]
 # What ships, and the settings module the README documents. Not the tests:
 # they poke at private django APIs and pass deliberately wrong arguments on
 # purpose, and every one of those needs a suppression that says nothing a
 # reader did not already know from the test's own name.
-project-includes = ["src", "examples"]
-# The repo root, so `examples` resolves the way `DJANGO_SETTINGS_MODULE` does.
-search-path = ["."]
+project-includes = ["packages/*/src", "packages/settings/examples"]
+# The settings package's directory, so `examples` resolves the way
+# `DJANGO_SETTINGS_MODULE` does there, and every package's `src`, so
+# `pined.django` is whole.
+search-path = [
+    "packages/settings",
+    "packages/autodetector/src",
+    "packages/commands/src",
+    "packages/pydantic-field/src",
+    "packages/settings/src",
+    "packages/utils/src",
+]
 python-version = "3.12"
 # Everything the default preset checks, plus annotation completeness, override
 # validation and the implicit `Any`s.

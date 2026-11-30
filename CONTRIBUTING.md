@@ -1,31 +1,75 @@
 # Contributing
 
-How to work on `pined-django`, and how a release gets out. The
-[README](README.md) is the package's own documentation — what it does and how to
-use it — and is what PyPI renders, so none of this belongs there.
+How to work on `pined-django`, and how its packages get out. The READMEs are
+the documentation — the [root one](README.md) of the whole, and each package's
+of that package, which is also what PyPI renders for it — so none of this
+belongs there.
 
 ## Setup
 
+The repository is a [uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/):
+five packages under `packages/`, and `meta/`, which is `pined-django` itself —
+a distribution with no modules that depends on all five. The root is not a
+package at all; it holds the tools and their configuration.
+
 ```bash
-uv sync --all-extras
-uv run poe lint         # ruff format --check, ruff check, pyrefly — what CI runs
+uv sync --all-packages --all-groups
+uv run poe lint         # ruff format --check, ruff check, pyrefly, the LICENSE copies — what CI runs
 uv run poe fix          # ruff format + ruff check --fix
-uv run poe test         # pytest
-uv run poe cov          # pytest, with a coverage report
+uv run poe test         # every package's tests, one pytest each
+uv run poe test utils   # one package's, by its directory under packages/
+uv run poe cov          # the same, with coverage against each package's `fail_under`
+uv run poe wheels       # builds every wheel and checks them for namespace leaks
 ```
+
+`--all-packages` is what installs the members: without it uv syncs the root
+alone, which is its `dev` group and none of the packages. `--all-groups` brings
+the members' own `test` groups along with the root's `dev`.
 
 `lint` reports and writes nothing; `fix` writes and reports nothing. They were
 one task with a `--check` flag, which meant the checking half ran `--fix-only`
 and so exited 0 whatever it found.
 
-Pyrefly runs on the `strict` preset over `src` and `examples`, not over the
-tests: those poke at private django APIs and pass deliberately wrong arguments,
-and every one of those needs a suppression that repeats what the test's own name
-already says. Three of strict's error kinds are off, each with its reason in
-`[tool.pyrefly.errors]` — a settings part narrowing a field it inherited is how
-the library is used, `*args`/`**kwargs` are the same call ruff declines to
-annotate through `ANN002`/`ANN003`, and `implicit-any-lambda` fires on every
-lambda there is rather than on any particular one.
+One pytest run is one package, from that package's directory: its
+`pyproject.toml` is where its pytest and coverage configuration are, and every
+package has a `tests` of its own, which two in one process would have collide.
+The code under test comes from the installed distribution, not from `src/` on
+the path.
+
+`pined`, `pined.django` and `pined.django.db` are namespace packages, shared by
+every distribution that has modules under them, and none of them may ever get
+an `__init__.py`: one such file in one wheel shadows every other wheel's
+modules. `poe wheels` fails on one, and so does CI. For the same reason each
+distribution ships its `py.typed` in a directory only it owns — two wheels
+writing the same path is the other thing `poe wheels` fails on.
+
+`pined.django.db` is where field types live, each one a distribution of its own
+with a subpackage of its own, `pined.django.db.<field>`, and its `py.typed`
+there. A new field puts the path it is written into migrations under — its
+`__module__` — inside that subpackage from its first release: that path never
+changes afterwards, because changing it is an `AlterField` on every such field
+in every project. It does not go into `pined.django.db.models` or
+`pined.django.db.migrations`. Those belong to pydantic-field and exist for the
+paths already written into migrations, and a module every field shared would
+need an owner that depends on all of them.
+
+A new member has to be named by hand: in the root `pyproject.toml`, in ruff's
+`namespace-packages` and in pyrefly's `search-path`; in `meta/pyproject.toml`,
+as a dependency and as a workspace entry in its `[tool.uv.sources]`; and, when
+it depends on siblings, in the `[tool.uv.sources]` of its own `pyproject.toml`.
+The rest of the configuration finds it by its directory. One under `packages/`
+needs a test from its first commit: `poe test` runs pytest in every directory
+there, and a pytest that collects nothing fails.
+
+Pyrefly runs on the `strict` preset over each package's `src` and over
+`packages/settings/examples`, not over the tests: those poke at private django
+APIs and pass deliberately wrong arguments, and every one of those needs a
+suppression that repeats what the test's own name already says. Three of
+strict's error kinds are off, each with its reason in `[tool.pyrefly.errors]` —
+a settings part narrowing a field it inherited is how the library is used,
+`*args`/`**kwargs` are the same call ruff declines to annotate through
+`ANN002`/`ANN003`, and `implicit-any-lambda` fires on every lambda there is
+rather than on any particular one.
 
 What is left carries a `# pyrefly: ignore[rule]` and a reason: a descriptor
 that reads back as a method, a stub missing a method every user model has, a
@@ -34,30 +78,26 @@ wants the same treatment, or a fix. The private django API the migration
 generators hook into is reached through `cast("Any", ...)` and `setattr`
 instead, with the reason beside each.
 
-`examples/` is a settings module that runs:
+`packages/settings/examples/` is a settings module that runs:
 
 ```bash
-DJANGO_SETTINGS_MODULE=examples.settings python -m django check
+cd packages/settings
+DJANGO_SETTINGS_MODULE=examples.settings uv run python -m django check
 ```
 
-`tests/testapp/` is a django app whose migration chain walks a
-`PydanticField` through five versions of its pydantic model, one
+`packages/pydantic-field/tests/testapp/` is a django app whose migration chain
+walks a `PydanticField` through five versions of its pydantic model, one
 `AlterPydantic` feature per migration. Each schema the chain references is
-committed beside it in `_pydantic_schemas.json`, and the shapes
-those hashes stand for are kept as classes in `tests/testapp/schema_history.py`
-— a pydantic release that changes `model_json_schema()` fails there, with
-the fix being to regenerate both.
+committed beside it in `_pydantic_schemas.json`, and the shapes those hashes
+stand for are kept as classes in `testapp/schema_history.py` — a pydantic
+release that changes `model_json_schema()` fails there, with the fix being to
+regenerate both. The migrations are fixtures, not output: they hold the import
+paths every user's migrations hold, and are never regenerated to make a test
+pass.
 
-`tests/no_pydantic/` is the install with neither extra: the default migration
-generator staying out of the way, and every module behind an extra naming the
-extra it wants. It skips itself wherever `pydantic` is importable, and `pydantic` only
-ever arrives with an extra, so:
-
-```bash
-uv sync                 # neither extra
-uv run poe test-bare
-uv sync --all-extras    # back to the usual one
-```
+The local environment has pydantic in it — settings and pydantic-field both
+bring it — so the packages that must work without it are only ever tested
+without it in CI. See [the CI matrix](#the-ci-matrix).
 
 ## Releasing
 
@@ -118,49 +158,98 @@ the action makes them, and it is what astral themselves reach for.
 
 ## The CI matrix
 
-Nine cells of python 3.12–3.14 against django 5.2–6.1. Each one resolves from
-`pyproject.toml`, pins its django on top, runs the suite, then drops both extras
-and runs `tests/no_pydantic` — which is what a bare `pined-django` has to keep
-working as. Two `uv sync`s, and the bare path is checked against all nine
-combinations rather than the one a job of its own could have named.
+`lint` runs on every change, over the whole repository. Everything else runs
+per package, and only for the packages a change affects, which
+`.github/scripts/affected.py` works out from the changed files:
 
-Alongside them, `test (lowest direct)` installs the bottom of the declared
-ranges instead of the top, so the floors are versions something has actually
-run against. It sits on 3.12: `lowest-direct` resolves django 5.2.0, and django
+- a file under `packages/<name>/` affects that package, one under `meta/`
+  affects `meta`;
+- anything else outside them — the root `pyproject.toml`, `.github/`,
+  `mise.toml`, `LICENSE` — affects every package;
+- the root `README.md`, `CONTRIBUTING.md`, `CLAUDE.md` and `intent/` affect
+  nothing;
+- and a package is affected whenever a package it depends on is, however
+  indirectly: a change to utils tests utils, pydantic-field and meta. The graph
+  comes from the packages' own `[project] dependencies`, so a new dependency
+  between them needs no edit to the script.
+
+A pull request is diffed from its merge base, a push to `main` from the commit
+before it. With nothing to diff against — history the clone has never seen —
+every file counts as changed. Called from another workflow with a `package`, the
+diff is replaced by that one package. The script reads paths on stdin, so what a branch
+will run can be seen before pushing it:
+
+```bash
+git diff --name-only origin/main...HEAD | python .github/scripts/affected.py
+python .github/scripts/affected.py --package settings
+```
+
+For each affected package with tests, cells of python 3.12–3.14 against
+django 5.2–6.1: all nine for autodetector and pydantic-field, which wrap the
+private methods of django's autodetector, and the diagonal — 3.12 with 5.2,
+3.13 with 6.0, 3.14 with 6.1 — for the others, which use only what django
+documents. `affected.py` decides which, in `FULL_MATRIX`. Each one installs the package and the siblings it depends on,
+editable, with its `test` group and the root `dev` group, and nothing of the
+packages it does not depend on — so a module reaching across to one of those
+fails there rather than for whoever installed just this one. Then it pins its
+django on top and runs the package's tests.
+
+For autodetector, commands and utils, a step before the tests fails the cell
+if pydantic is importable at all. A test that needs pydantic skips itself when
+it is missing, so a leak would read as a pass, and a package nobody meant to
+depend on pydantic would quietly start to.
+
+utils runs twice. Its `JSONEncoder` serializes pydantic models only when
+pydantic is installed, and both installs are real ones: utils alone, and utils
+under pydantic-field. So the whole suite runs first without pydantic — where
+the model test skips, and where an encoder that stopped guarding its pydantic
+branch fails on every `Decimal`, `datetime` and `UUID` — and then pydantic is
+installed and `tests/serializers` runs again.
+
+`floors`, per package, installs the bottom of its declared ranges instead of
+the top, so the floors are versions something has actually run against. Each
+package resolves on its own, so its floors are not lifted by a sibling's:
+settings' `pydantic>=2.10` is what settings is tested at, not pydantic-field's
+`>=2.11.4`. It sits on 3.12: `lowest-direct` resolves django 5.2.0, and django
 supports 3.14 only from 5.2.7 on.
 
-Then one job per extra, at both ends of its own ranges — four in all. They
-exist because `uv sync --extra settings` does not install what a project asking
-for only that extra would get: uv resolves the project as a whole however few
-extras it then installs, so `pydantic>=2.12` from `pydantic-field` decides the
-version `settings` gets too, and the `>=2.10` that extra declares is never the
-one under test. `uv pip install -e ".[settings]" --group dev` resolves that
-extra and nothing else, and `pydantic 2.10.0` turns up as it should.
+`wheel`, per package, builds it and the siblings it depends on as they would be
+published, checks them for a namespace `__init__.py` or a path two of them ship,
+installs them into a clean environment and runs the package's tests against
+them. `meta` has no tests, so it gets only this job, and imports every part.
+Between releases the wheels carry development versions, which the `>=0.3.0`
+between siblings would turn down, so they are installed with an override that
+makes every sibling requirement the wheel built in the same job.
 
-The top end of those jobs is not the matrix repeated: one extra is installed,
-so a module reaching across to something only the other extra brings fails
-there rather than in the install of whoever wanted just the one. `tests/settings`
-runs under `tests.conf_settings` for the same reason — `tests.conf` installs the
-test app, whose models declare a `PydanticField`, and the admin tests that
-assert against that app skip themselves when it is not there.
+`uv.lock` is not in the repository, and neither is `.python-version`. These are
+libraries, so what CI installs should be what somebody installing them today
+would get — a lock would have every cell test one frozen resolution and call it
+the ranges. The cost is that a bad release upstream turns CI red for reasons no
+pull request caused; the version list each job prints is where to look first.
 
-`uv.lock` is not in the repository, and neither is `.python-version`. This is a
-library, so what CI installs should be what somebody installing the package
-today would get — a lock would have every cell test one frozen resolution and
-call it the ranges. The cost is that a bad release upstream turns CI red for
-reasons no pull request caused; the version list each job prints is where to
-look first.
-
-The tools are the exception, and are pinned exactly in the `dev` group. They
-decide what a red build means, so a linter or a type checker moving on its own
-turns every branch red at once — which is a bump to make deliberately, in a
+The tools are the exception, and are pinned exactly in the root `dev` group.
+They decide what a red build means, so a linter or a type checker moving on its
+own turns every branch red at once — which is a bump to make deliberately, in a
 commit of its own, rather than to discover. Raising one is `uv add --dev
 ruff==<version>`, and whatever it now objects to belongs in the same commit.
 
 ## Coverage
 
-`poe cov` writes `coverage.xml`, and one matrix cell — the newest python and
-django — reports it to [coveralls](https://coveralls.io/github/pinecrew/pined-django),
-which is where the badge in the README comes from. That step does not fail the
-cell it runs in: whether a coverage service was reachable is not the suite's
-verdict.
+Coverage is per package: each has its own `[tool.coverage]` in its
+`pyproject.toml`, measuring its own `src`, and `poe cov` writes a
+`coverage.xml` into each package's directory.
+
+Each package's `fail_under` is what it measured when it was extracted, rounded
+down to an integer — a ratchet, not a target: raise it when the number does,
+and set a new package's the same way. For utils it applies to both runs
+together; the first, without pydantic, cannot reach the branch that serializes
+a model, so it reports with `--cov-fail-under=0` and the second one is held to
+the number.
+
+One cell per package — the newest python and django — reports to
+[coveralls](https://coveralls.io/github/pinecrew/pined-django) as a parallel
+upload, flagged with the package's name, and `coveralls-finished` closes the
+build once every cell is done. That is where the badge in the README comes
+from. Nothing is carried forward, so a build's number is of the packages it
+tested. The upload does not fail the cell it runs in: whether a coverage
+service was reachable is not the suite's verdict.

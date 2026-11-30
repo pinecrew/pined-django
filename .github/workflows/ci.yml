@@ -6,6 +6,12 @@ on:
   pull_request:
   # `release.yml` calls this before it publishes anything.
   workflow_call:
+    inputs:
+      package:
+        description: "The one member to check, by its directory name: the tag's prefix. Replaces the diff."
+        type: string
+        required: false
+        default: ""
 
 concurrency:
   # A literal prefix rather than `github.workflow`: called from another
@@ -29,32 +35,74 @@ jobs:
           # It is new whenever `pyproject.toml` changes, which since the lock
           # stopped being tracked is what the key is taken over.
           cache-suffix: lint
-      - run: uv sync --all-extras
+      - run: uv sync --all-packages --all-groups
       - run: uv run --no-sync poe lint
 
+  # Which members the change touches, and every member depending on one of
+  # them. The jobs below run once per member it names, and not at all when it
+  # names none — a change to the README alone tests nothing.
+  affected:
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.affected.outputs.packages }}
+      cells: ${{ steps.affected.outputs.cells }}
+      wheels: ${{ steps.affected.outputs.wheels }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The diff needs the base, and the merge base needs the history.
+          fetch-depth: 0
+      - id: affected
+        shell: bash
+        env:
+          PACKAGE: ${{ inputs.package }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -n "$PACKAGE" ]; then
+            matrix=$(python3 .github/scripts/affected.py --package "$PACKAGE")
+          elif git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            # Three dots: from the merge base, so what landed on the base
+            # branch meanwhile is not taken for this change.
+            matrix=$(git diff --name-only "$BASE...$HEAD" | python3 .github/scripts/affected.py)
+          else
+            # No base to compare with — the first push of a branch, or a
+            # force-push over history this clone has never seen. Every file
+            # counts as changed.
+            matrix=$(git ls-files | python3 .github/scripts/affected.py)
+          fi
+          jq . <<<"$matrix"
+          echo "packages=$(jq -c .packages <<<"$matrix")" >> "$GITHUB_OUTPUT"
+          echo "cells=$(jq -c .cells <<<"$matrix")" >> "$GITHUB_OUTPUT"
+          echo "wheels=$(jq -c .wheels <<<"$matrix")" >> "$GITHUB_OUTPUT"
+
   test:
+    name: test (${{ matrix.package.name }}, ${{ matrix.python }}, django ${{ matrix.django }})
+    needs: affected
+    if: needs.affected.outputs.cells != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      # The pairs come from `affected.py`: every python against every django
+      # for the members that wrap django's autodetector, the diagonal for the
+      # rest. One cell per package, the newest pair, reports the coverage, so
+      # the number describes what the next release will be measured against.
       matrix:
-        python: ["3.12", "3.13", "3.14"]
-        django: ["5.2", "6.0", "6.1"]
-        # Marks the one cell that reports the coverage — a report per cell is
-        # nine of the same thing. The newest of each, so the number describes
-        # what the next release of either will be measured against. Adding a
-        # version above is where you would move it.
-        include:
-          - python: "3.14"
-            django: "6.1"
-            coverage: true
+        include: ${{ fromJSON(needs.affected.outputs.cells) }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           python-version: ${{ matrix.python }}
-          cache-suffix: ${{ matrix.django }}
-      - run: uv sync --all-extras
+          cache-suffix: ${{ matrix.package.name }}-${{ matrix.django }}
+      - run: uv venv
+      # The package and the siblings it depends on, editable, from the
+      # workspace — and nothing of the members it does not depend on, so a
+      # module reaching across to one of those fails here rather than for
+      # whoever installed just this one.
+      - name: Install ${{ matrix.package.name }}
+        run: uv pip install -e ${{ matrix.package.directory }} --group ${{ join(matrix.package.groups, ' --group ') }}
       # Resolution takes the newest of everything the ranges allow; the matrix
       # wants one django in particular. `--upgrade-package` keeps it from
       # holding on to a patch older than the python in hand — django 5.2 only
@@ -63,100 +111,143 @@ jobs:
         run: uv pip install --upgrade-package django "django==${{ matrix.django }}.*"
       - name: The versions under test
         run: uv pip list
-      - run: uv run --no-sync poe cov
+      # A test that needs pydantic skips itself when it is missing, so a leak
+      # would read as a pass, and a package nobody meant to depend on pydantic
+      # would quietly start to. Fail on it instead, before the tests run.
+      - name: pydantic is really absent
+        if: "!matrix.package.pydantic"
+        run: uv run --no-sync python -c "import importlib.util,sys; sys.exit(importlib.util.find_spec('pydantic') is not None)"
+      # utils' first run is the one without pydantic, where the branch that
+      # serializes a model cannot run: its `fail_under` is for the union of
+      # both runs, which the second one reports.
+      - name: Tests
+        working-directory: ${{ matrix.package.directory }}
+        run: >-
+          uv run --no-sync pytest --cov --cov-report=term-missing --cov-report=xml
+          ${{ matrix.package.name == 'utils' && '--cov-fail-under=0' || '' }}
+      # The encoder lives in utils and serializes pydantic models only when
+      # pydantic is there. Both are real installs — utils alone, and utils
+      # under pydantic-field — so both are under test.
+      - name: Install pydantic
+        if: matrix.package.name == 'utils'
+        run: uv pip install pydantic
+      - name: Tests of the encoder, with pydantic
+        if: matrix.package.name == 'utils'
+        working-directory: ${{ matrix.package.directory }}
+        run: uv run --no-sync pytest tests/serializers --cov --cov-append --cov-report=term-missing --cov-report=xml
       - name: Report coverage
         if: matrix.coverage
         uses: coverallsapp/github-action@v2
         with:
-          # `poe cov` writes cobertura, which is not the action's default.
-          file: ./coverage.xml
+          # pytest's cobertura, which is not the action's default, with paths
+          # relative to the package's `src`.
+          file: ${{ matrix.package.directory }}/coverage.xml
           format: cobertura
+          base-path: ${{ matrix.package.directory }}/src
+          flag-name: ${{ matrix.package.name }}
+          # One upload per package; `coveralls-finished` closes the build.
+          parallel: true
           # A cell whose tests passed is a cell that passed. Whether a
           # coverage service was reachable, or has heard of this repo yet,
           # is not the suite's verdict.
           fail-on-error: false
 
-      # The same cell over again with neither extra installed, which is what a
-      # bare `pined-django` has to keep working as: no generator left behind
-      # by the extra, and what the import error says. `uv sync` with no `--all-extras`
-      # prunes what the line above brought in — nothing in the dev group pulls
-      # `pydantic` back in behind its back — and the django pin goes on again,
-      # since the prune took the matrix's version with it.
-      #
-      # A job of its own until the lock stopped being tracked, and it could
-      # only pick one python and one django to stand for the rest. Here it
-      # runs against all nine, for the price of two `uv sync`s.
-      - name: Install without the extras
-        run: |
-          uv sync
-          uv pip install --upgrade-package django "django==${{ matrix.django }}.*"
-      # `tests/no_pydantic` skips itself when pydantic is importable, so a leak
-      # would read as a pass. Fail on it instead, before the tests run.
-      - name: pydantic is really absent
-        run: uv run --no-sync python -c "import importlib.util,sys; sys.exit(importlib.util.find_spec('pydantic') is not None)"
-      - run: uv run --no-sync poe test-bare
-
-  # The bottom of the declared ranges, with everything installed. Every cell
-  # above resolves the newest of everything, so `django>=5.2`,
-  # `pydantic>=2.12` and the rest of the floors are never the versions
-  # anything runs against — a dependency that quietly needs a newer one than
-  # the metadata asks for would go unnoticed until somebody installed the
-  # package for real.
+  # The bottom of the declared ranges. Every cell above resolves the newest of
+  # everything, so `django>=5.2`, `pydantic>=2.11.4` and the rest of the floors
+  # are never the versions anything runs against — a dependency that quietly
+  # needs a newer one than the metadata asks for would go unnoticed until
+  # somebody installed the package for real. Each package resolves on its own,
+  # so its floors are not lifted by a sibling's.
   #
   # On the oldest python on purpose: `lowest-direct` resolves django 5.2.0,
   # and django only supports 3.14 from 5.2.7 on. Pairing the floors with the
   # newest python would test a combination nobody claims works.
   floors:
-    name: test (lowest direct)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          python-version: "3.12"
-          cache-suffix: lowest-direct
-      - run: uv sync --all-extras --resolution lowest-direct
-      - name: The versions under test
-        run: uv pip list
-      - run: uv run --no-sync poe test
-
-  # One extra at a time, which is the only way to see its own floor. `uv sync`
-  # resolves the project as a whole however few extras it then installs, so
-  # `pydantic>=2.12` from `pydantic-field` decides the version `settings` gets
-  # too and its own `>=2.10` is never the one under test. `uv pip install` of
-  # a single extra resolves that extra and nothing else.
-  #
-  # Both ends, and the top end is not the matrix over again: it installs one
-  # extra, so a module that reached across to something only the other one
-  # brings fails here rather than for whoever installed just the one.
-  groups:
-    name: test (${{ matrix.extra }}, ${{ matrix.resolution }})
+    name: test (${{ matrix.package.name }}, lowest direct)
+    needs: affected
+    if: needs.affected.outputs.packages != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        resolution: ["lowest-direct", "highest"]
-        extra: ["settings", "pydantic-field"]
-        include:
-          # `tests.conf` installs the test app, whose models declare a
-          # `PydanticField` — which the settings extra alone cannot import.
-          - extra: "settings"
-            paths: "tests/settings"
-            conf: "tests.conf_settings"
-          - extra: "pydantic-field"
-            paths: "tests/db tests/serializers"
-            conf: "tests.conf"
+        package: ${{ fromJSON(needs.affected.outputs.packages) }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           python-version: "3.12"
-          cache-suffix: ${{ matrix.extra }}-${{ matrix.resolution }}
+          cache-suffix: ${{ matrix.package.name }}-lowest-direct
       - run: uv venv
-      - name: Install ${{ matrix.extra }}, resolved ${{ matrix.resolution }}
-        run: uv pip install --resolution ${{ matrix.resolution }} -e ".[${{ matrix.extra }}]" --group dev
+      - name: Install ${{ matrix.package.name }}, resolved lowest-direct
+        run: >-
+          uv pip install --resolution lowest-direct -e ${{ matrix.package.directory }}
+          --group ${{ join(matrix.package.groups, ' --group ') }}
       - name: The versions under test
         run: uv pip list
-      - run: uv run --no-sync pytest ${{ matrix.paths }} --ds=${{ matrix.conf }} -q
+      - name: Tests
+        working-directory: ${{ matrix.package.directory }}
+        run: uv run --no-sync pytest
+
+  # What gets published, rather than the tree it is built from: the package
+  # and its siblings built into wheels, checked for a namespace `__init__.py`
+  # or a file two of them ship, and installed into an environment of their
+  # own. `meta` has no tests, so it is only imported.
+  wheel:
+    name: wheel (${{ matrix.package.name }})
+    needs: affected
+    if: needs.affected.outputs.wheels != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.affected.outputs.wheels) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.14"
+          cache-suffix: ${{ matrix.package.name }}-wheel
+      - name: Build ${{ join(matrix.package.closure, ', ') }}
+        run: |
+          for distribution in ${{ join(matrix.package.closure, ' ') }}; do
+            uv build --package "$distribution" --out-dir dist
+          done
+      - run: python3 .github/scripts/check_wheels.py dist
+      - run: uv venv
+      # The siblings ask for `>=0.3.0`, which a build between tags is not, so
+      # the overrides make every requirement of a sibling the wheel built here.
+      # Without them the resolver either gives up or goes to PyPI for an
+      # older release, and the wheels under test are not the ones installed.
+      - name: Install the wheels
+        run: |
+          ls dist/*.whl > "$RUNNER_TEMP/wheels.txt"
+          uv pip install -r "$RUNNER_TEMP/wheels.txt" --override "$RUNNER_TEMP/wheels.txt" \
+            ${{ matrix.package.tests && format('--group {0}', join(matrix.package.groups, ' --group ')) || '' }}
+      - name: The versions under test
+        run: uv pip list
+      # The package's `src` is not on the path: `pythonpath` adds the package
+      # directory, for `tests`, and the code comes from site-packages.
+      - name: Tests against the wheels
+        if: matrix.package.tests
+        working-directory: ${{ matrix.package.directory }}
+        run: uv run --no-sync pytest
+      - name: Every part imports
+        if: "!matrix.package.tests"
+        run: >-
+          uv run --no-sync python -c "import pined.django.admin, pined.django.autodetector,
+          pined.django.commands, pined.django.db.migrations, pined.django.db.models,
+          pined.django.logging, pined.django.serializers.json, pined.django.settings, pined.django.utils"
+
+  coveralls-finished:
+    needs: test
+    # Closes the build whatever the tests made of it, but not one nothing
+    # uploaded to: no package affected, no coverage.
+    if: "!cancelled() && needs.test.result != 'skipped'"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: coverallsapp/github-action@v2
+        with:
+          parallel-finished: true
+          fail-on-error: false

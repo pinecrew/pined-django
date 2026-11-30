@@ -1,0 +1,114 @@
+[project]
+name = "pined-django-pydantic-field"
+dynamic = ["version"]
+description = "A Django model field for pydantic models, with the data migrations a change of shape needs"
+readme = "README.md"
+authors = [
+    { name = "citrux", email = "369565@gmail.com" },
+    { name = "illaech", email = "illaech@gmail.com" }
+]
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = [
+    "django",
+    "pydantic",
+    "jsonfield",
+    "model-field",
+    "migrations",
+    "data-migrations",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Framework :: Django",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = [
+    "django>=5.2",
+    # 2.11.4 is where pydantic began allowing the `create_model(__base__=...,
+    # __config__=...)` that `json-schema-to-pydantic` calls. The schema
+    # fingerprint is written into migration files, so every version supported
+    # here has to agree on it — see the shape table in
+    # `tests/db/test_fingerprint.py`, and `SchemaManager.normalize` for the
+    # `Decimal` pattern that 2.12 and 2.13 alone render.
+    "pydantic>=2.11.4",
+    # Pinned: `pydantic_field/builder.py` fixes two of its bugs through the
+    # builder's private state, which any release may move — or fix. Check
+    # whether the new version still needs that module before moving this.
+    "json-schema-to-pydantic==0.5.0",
+    "pined-django-autodetector>=0.3.0",
+    "pined-django-utils>=0.3.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/pinecrew/pined-django"
+Repository = "https://github.com/pinecrew/pined-django"
+Issues = "https://github.com/pinecrew/pined-django/issues"
+Changelog = "https://github.com/pinecrew/pined-django/blob/main/packages/pydantic-field/CHANGELOG.md"
+
+[dependency-groups]
+test = [
+    "django-test-migrations==1.6.0",
+]
+
+[tool.uv.sources]
+pined-django-autodetector = { workspace = true }
+pined-django-utils = { workspace = true }
+
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+tag-pattern = "^pydantic-field-(?P<version>.+)$"
+# The tags live at the repository root, and every package of it tags there:
+# without `--match`, `git describe` settles on a sibling's tag, which
+# `tag-pattern` then turns down.
+raw-options = { root = "../..", git_describe_command = "git describe --dirty --tags --long --match 'pydantic-field-*'" }
+
+[tool.hatch.build.targets.wheel]
+# `pined`, `pined.django` and `pined.django.db` are namespace packages: `src/`
+# holds only what this distribution owns, so the whole of it can go.
+packages = ["src/pined"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "README.md", "CHANGELOG.md", "LICENSE"]
+
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "tests.conf"
+# `tests.conf` is resolved before collection puts the package on the path.
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "--strict-markers --strict-config"
+
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+# A ratchet, not a target: raise it when the number does.
+fail_under = 93
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "@overload",
+    "raise NotImplementedError",
+    "^\\s*\\.\\.\\.$",
+]

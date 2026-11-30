@@ -1,0 +1,99 @@
+[project]
+name = "pined-django-settings"
+dynamic = ["version"]
+description = "Django settings as typed pydantic models: composed per concern, read from the environment, validated at start-up"
+readme = "README.md"
+authors = [
+    { name = "citrux", email = "369565@gmail.com" },
+    { name = "illaech", email = "illaech@gmail.com" }
+]
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = [
+    "django",
+    "settings",
+    "pydantic",
+    "pydantic-settings",
+    "configuration",
+    "environment",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Framework :: Django",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = [
+    "django>=5.2",
+    # 2.2.0 is where `parse()` learned `disable_server_side_cursors`, which
+    # `components.Database` passes on every call.
+    "dj-database-url>=2.2.0",
+    # 2.10 is where pydantic learned to resolve a PEP 695 `type` alias, which
+    # is what `Unset[T]` is; on 2.9 `UnsetType` inside it is an unknown type.
+    "pydantic>=2.10",
+    "pydantic-settings>=2.0.3",
+]
+
+[project.urls]
+Homepage = "https://github.com/pinecrew/pined-django"
+Repository = "https://github.com/pinecrew/pined-django"
+Issues = "https://github.com/pinecrew/pined-django/issues"
+Changelog = "https://github.com/pinecrew/pined-django/blob/main/packages/settings/CHANGELOG.md"
+
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+tag-pattern = "^settings-(?P<version>.+)$"
+# The tags live at the repository root, and every package of it tags there:
+# without `--match`, `git describe` settles on a sibling's tag, which
+# `tag-pattern` then turns down.
+raw-options = { root = "../..", git_describe_command = "git describe --dirty --tags --long --match 'settings-*'" }
+
+[tool.hatch.build.targets.wheel]
+# `pined` and `pined.django` are namespace packages: `src/` holds only what
+# this distribution owns, so the whole of it can go.
+packages = ["src/pined"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "README.md", "CHANGELOG.md", "LICENSE"]
+
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "tests.conf"
+# `tests.conf` is resolved before collection puts the package on the path.
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "--strict-markers --strict-config"
+
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+# A ratchet, not a target: raise it when the number does.
+fail_under = 100
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "@overload",
+    "raise NotImplementedError",
+    "^\\s*\\.\\.\\.$",
+]
