@@ -612,6 +612,7 @@ every file as it goes.
 `pined.django.settings.contrib` holds settings models for libraries projects
 often carry: [`axes`](https://github.com/jazzband/django-axes),
 [`debug_toolbar`](https://github.com/jazzband/django-debug-toolbar),
+[`django_rq`](https://github.com/rq/django-rq),
 [`easyaudit`](https://github.com/soynatan/django-easy-audit),
 [`rest_framework`](https://www.django-rest-framework.org/) and
 [`unfold`](https://github.com/unfoldadmin/django-unfold). Field names follow
@@ -634,6 +635,20 @@ class ThirdParty(DebugToolbarSettings, RestFrameworkSettings):
 Import the classes, not the module: a field has to be named after the setting it
 becomes, so `unfold: unfold.Unfold` would rebind the module name before the
 annotation is read.
+
+`RQQueue` is one entry of `RQ_QUEUES`, with `url` validated as a Redis DSN.
+`ASYNC` is spelled `is_async`, since `async` is a keyword. With redis-py 8, a
+queue given by `url` speaks RESP3 and tries `CLIENT MAINT_NOTIFICATIONS`, which
+some servers and proxies refuse; `django_rq` passes no client options along with
+a URL, so the fix goes in the URL itself: `redis://host:6379/0?protocol=2`.
+
+```python
+from pined.django.settings.contrib.django_rq import RQQueue, RQSettings
+
+
+class Queues(RQSettings):
+    rq_queues: dict[str, RQQueue] = {"default": RQQueue(url="redis://localhost:6379/0", default_timeout=3600)}
+```
 
 `get_debug` is the toolbar's `show_toolbar_callback`, asking for `is_staff` once
 `DEBUG` is off, so the toolbar stays reachable in staging without opening it to

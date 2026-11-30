@@ -17,6 +17,7 @@ from django.test import RequestFactory
 from pined.django.settings import build_settings
 from pined.django.settings.contrib.axes import AxesSettings
 from pined.django.settings.contrib.debug_toolbar import DEBUG_VALUES, DebugToolbar, DebugToolbarSettings, get_debug
+from pined.django.settings.contrib.django_rq import RQ, RQQueue, RQSettings
 from pined.django.settings.contrib.easyaudit import EasyAuditSettings
 from pined.django.settings.contrib.rest_framework import RestFramework, RestFrameworkSettings
 from pined.django.settings.contrib.unfold import Unfold, UnfoldSettings
@@ -42,6 +43,7 @@ def build(part: type, **fields: Any) -> dict[str, Any]:
     [
         pytest.param(AxesSettings, {}, id="axes"),
         pytest.param(EasyAuditSettings, {}, id="easyaudit"),
+        pytest.param(RQSettings, {}, id="django-rq"),
         pytest.param(RestFrameworkSettings, {}, id="rest-framework"),
         pytest.param(UnfoldSettings, {}, id="unfold"),
         # The one field with a default: `get_debug` reads it per request.
@@ -73,6 +75,24 @@ def test_rest_framework_nests_upper_cased_and_keeps_a_none() -> None:
 
     assert RestFramework().model_dump(by_alias=True) == {}
     assert RestFramework(unauthenticated_user=None).model_dump(by_alias=True) == {"UNAUTHENTICATED_USER": None}
+
+
+def test_django_rq_queues_reach_the_library_as_it_reads_them() -> None:
+    """
+    Upper-cased keys, a URL as a string, and `ASYNC` for `is_async`.
+
+    `async` is a keyword, so that one field cannot be named after its key;
+    left unset, it stays out like any other.
+    """
+
+    queue = RQQueue(url="redis://cache:6379/1?protocol=2", default_timeout=3600, is_async=False)
+    dumped = build(RQSettings, rq_queues={"default": queue}, rq=RQ(commit_mode="auto"))
+
+    assert dumped["RQ_QUEUES"] == {
+        "default": {"URL": "redis://cache:6379/1?protocol=2", "DEFAULT_TIMEOUT": 3600, "ASYNC": False}
+    }
+    assert dumped["RQ"] == {"COMMIT_MODE": "auto"}
+    assert RQQueue(host="cache", port=6379).model_dump(by_alias=True) == {"HOST": "cache", "PORT": 6379}
 
 
 def test_a_stub_takes_a_model_a_dict_or_a_callable() -> None:

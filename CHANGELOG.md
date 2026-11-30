@@ -8,6 +8,8 @@ tags.
 
 ### Added
 
+- `pined.django.settings.contrib.django_rq`: `RQ_QUEUES`, the `RQ` dict and the
+  `RQ_*` settings of django-rq.
 - `wait_for_db` command: waits until every database and cache answers, or the
   ones named, and with `--migrations` until every migration is applied.
   `--timeout` fails it instead of waiting forever.

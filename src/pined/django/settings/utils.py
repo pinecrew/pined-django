@@ -8,7 +8,7 @@ except ImportError as exc:
     raise ImportError(msg) from exc
 
 if TYPE_CHECKING:
-    from pydantic.fields import ComputedFieldInfo
+    from pydantic.fields import ComputedFieldInfo, FieldInfo
 
 
 alias_generator = AliasGenerator(serialization_alias=str.upper)
@@ -116,6 +116,7 @@ class DropUnset:
         # block never runs, so pydantic never sees an annotation of its own
         # here to make sense of.
         model_computed_fields: ClassVar[dict[str, ComputedFieldInfo]]
+        model_fields: ClassVar[dict[str, FieldInfo]]
 
     @model_serializer(mode="wrap")
     def _drop_unset(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -126,7 +127,11 @@ class DropUnset:
         # by name.
         unset = {name for name, value in vars(self).items() if value is UNSET}
         unset |= {name for name in type(self).model_computed_fields if getattr(self, name) is UNSET}
-        return {key: value for key, value in handler(self).items() if key.lower() not in unset}
+        # An alias that is not the name upper-cased — `ASYNC` for `is_async`,
+        # where the name cannot be a keyword — is matched by itself.
+        fields = type(self).model_fields
+        unset |= {alias for name in unset if name in fields and (alias := fields[name].serialization_alias)}
+        return {key: value for key, value in handler(self).items() if key.lower() not in unset and key not in unset}
 
 
 class DjangoModel(DropUnset, BaseModel):
