@@ -87,6 +87,9 @@ sequence = [
     # hatchling takes no `license-files` from outside a package's directory,
     # so each package ships a copy, and a copy is only ever as good as it is.
     { shell = "for copy in packages/*/LICENSE meta/LICENSE; do cmp LICENSE \"$copy\" || exit 1; done" },
+    # CI installs siblings from the tree with an override, which ignores their
+    # version ranges, so a missing or misplaced upper bound shows up only here.
+    { cmd = "python .github/scripts/affected.py --check-pins" },
 ]
 args = [{ name = "target", default = ".", positional = true, multiple = true }]
 help = "Everything CI runs before the tests."

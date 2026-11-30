@@ -37,11 +37,11 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "pined-django-autodetector>=0.3.0",
-    "pined-django-commands>=0.3.0",
-    "pined-django-pydantic-field>=0.3.0",
-    "pined-django-settings>=0.3.0",
-    "pined-django-utils>=0.3.0",
+    "pined-django-autodetector>=0.3.0,<0.4",
+    "pined-django-commands>=0.3.0,<0.4",
+    "pined-django-pydantic-field>=0.3.0,<0.4",
+    "pined-django-settings>=0.3.0,<0.4",
+    "pined-django-utils>=0.3.0,<0.4",
 ]
 
 [project.urls]

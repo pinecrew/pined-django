@@ -48,8 +48,8 @@ dependencies = [
     # builder's private state, which any release may move — or fix. Check
     # whether the new version still needs that module before moving this.
     "json-schema-to-pydantic==0.5.0",
-    "pined-django-autodetector>=0.3.0",
-    "pined-django-utils>=0.3.0",
+    "pined-django-autodetector>=0.3.0,<0.4",
+    "pined-django-utils>=0.3.0,<0.4",
 ]
 
 [project.urls]

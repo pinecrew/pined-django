@@ -12,6 +12,11 @@ on:
         type: string
         required: false
         default: ""
+      dependents:
+        description: "With `package`, also the members depending on it, as a change to it would test them."
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   # A literal prefix rather than `github.workflow`: called from another
@@ -56,11 +61,12 @@ jobs:
         shell: bash
         env:
           PACKAGE: ${{ inputs.package }}
+          DEPENDENTS: ${{ inputs.dependents && '--dependents' || '' }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           if [ -n "$PACKAGE" ]; then
-            matrix=$(python3 .github/scripts/affected.py --package "$PACKAGE")
+            matrix=$(python3 .github/scripts/affected.py --package "$PACKAGE" $DEPENDENTS)
           elif git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             # Three dots: from the merge base, so what landed on the base
             # branch meanwhile is not taken for this change.

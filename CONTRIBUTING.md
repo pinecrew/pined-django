@@ -101,43 +101,104 @@ without it in CI. See [the CI matrix](#the-ci-matrix).
 
 ## Releasing
 
-Name the version and date over the top entry of [CHANGELOG.md](CHANGELOG.md),
-then push a tag, and `pined-django` goes to PyPI:
+Each package is released on its own, by a tag of its own:
+`<directory>-<version>`, where the directory is the package's under
+`packages/`, or `meta` for `pined-django`. Name the version and date over the
+top entry of the package's `CHANGELOG.md`, then push the tag:
 
 ```bash
-git tag v0.2.0 && git push origin v0.2.0
+git tag utils-0.3.0 && git push origin utils-0.3.0
 ```
 
 The tag is the version, and nothing in the repository repeats it: `version` is
-`dynamic`, and `hatch-vcs` reads it out of git at build time. A prerelease needs
-nothing special — `v0.2.0rc1` — and PEP 440 normalization applies, so
-`v1.2.3-rc1` builds files named `1.2.3rc1`.
+`dynamic`, and `hatch-vcs` reads it out of git at build time — each package
+only out of its own tags, through the `--match '<directory>-*'` in its
+`git_describe_command`. Without it, `git describe` settles on whichever
+sibling was tagged last, and `tag-pattern` then turns that tag down.
 
-A build that cannot see the tag produces a development version
+The version starts with a digit — `utils-0.3.0`, never `utils-v0.3.0` — and is
+written the way the files will be named: `utils-0.3.0rc1`, not
+`utils-0.3.0-rc1`. The workflow checks the built files against the tag, and a
+version PEP 440 normalized into something else stops it before the upload.
+
+A package requires a sibling as `>=X.Y.Z,<B`, where `B` is the next version
+allowed to break it: `0.(Y+1)` before 1.0, `X+1` after it. So
+`pined-django-utils>=0.3.0,<0.4`, and `>=1.2.0,<2` once utils is past 1.0.
+The floor is the oldest release the code works with — raise it when the code
+starts using something newer. The cap is what lets a sibling break its API
+without breaking every release already installed: a breaking change goes out
+as a new minor version (a new major one after 1.0), and the packages
+depending on it follow with a release that moves their cap. `poe lint` checks
+every requirement between siblings against this shape, with
+`affected.py --check-pins`: CI installs siblings from the tree with an
+override, which ignores their ranges, so nothing else would notice.
+
+The order matters when siblings are released together. PyPI is where an
+install will look for a sibling, so a package goes out after the ones it
+depends on: utils and autodetector before pydantic-field, and all five before
+meta. In the other order the package would be uninstallable until the rest
+caught up — or, for meta, `pip install -U pined-django` would quietly stay on
+the last release that resolves. The release workflow refuses it: see below.
+
+So each tag is pushed on its own, `git push origin <tag>`, and the next one
+only once the release workflow of the previous has published. Never push them
+all at once: GitHub creates no push events at all when more than three tags
+are pushed together, and runs started side by side could publish a package
+before the siblings it requires.
+
+A build that cannot see its tag produces a development version
 (`0.1.dev38+g9c4a7ad`) instead of failing, which is what a local `uv build`
 gets and is exactly right there. In the release workflow it would be a silent
 mispublish, so the job checks out with `fetch-depth: 0` — a shallow clone
 carries no tags — and refuses to upload anything whose version carries `dev` or
 a `+local` part.
 
-The tag has to start with `v`: GitHub's tag filters document `*`, `**`, `+`, `?`
-and `!`, and nothing about character ranges, so a pattern matching a bare
-`1.2.3` would likely be taken literally and quietly match nothing at all.
+`release.yml` runs on every tag matching `*-*`, and its first job maps the
+prefix to a package — matched against the packages' directories, longest
+first, rather than split at the first `-`, which is what lets
+`pydantic-field-0.3.0` through. A prefix that is no package's fails there,
+before anything is built. The mapping is a mode of the CI script,
+and can be asked directly:
 
-Nothing is uploaded until `lint` and every cell of the test matrix has passed on
-that exact tag — `release.yml` calls `ci.yml` and waits for it. Which also means
-a tag pushed at a commit that fails CI publishes nothing, and says why.
+```bash
+python .github/scripts/affected.py --tag pydantic-field-0.3.0
+```
+
+Nothing is uploaded until two things have passed on that exact tag:
+
+- `test`: `lint`, and every cell of the package's tests and of the tests of
+  every package depending on it — `release.yml` calls `ci.yml` with the
+  package and `dependents: true`. A release that keeps its minor version
+  claims the packages depending on it still work, and their tests are what
+  checks the claim. Releasing utils runs utils and pydantic-field, and builds
+  meta; releasing commands, settings or pydantic-field adds only meta's wheel.
+- `pypi`: the wheel built from the tag, installed with every sibling it
+  requires from PyPI, each at the lowest version its range allows, and the
+  package's tests run against that (meta, which has none, is imported). A
+  sibling that has not been released yet fails the install, and a floor older
+  than the code needs fails the tests. A sibling published a minute earlier
+  may not be on the index yet; re-run the job.
+
+Which also means a tag pushed at a commit that fails CI publishes nothing, and
+says why.
+
+The `v*` tags are `pined-django` before 0.3.0, when it was one distribution;
+`meta-*` continues them.
 
 ## PyPI trusted publishing
 
 The upload authenticates as the workflow itself, so there is no token in the
-repository and nothing to rotate. It needs a publisher configured on PyPI:
+repository and nothing to rotate. It needs a publisher configured on PyPI for
+every distribution:
 
 - **Owner** `pinecrew`, **repository** `pined-django`, **workflow**
   `release.yml`, **environment** left empty.
-- Until the first release exists, add it as a *pending publisher* — PyPI accepts
-  one for a project that has never been uploaded, and that is what authorizes
-  the first upload.
+- `pined-django` has one already. The five others —
+  `pined-django-autodetector`, `pined-django-commands`, `pined-django-utils`,
+  `pined-django-settings`, `pined-django-pydantic-field` — need one each,
+  added as a *pending publisher* before their first release: PyPI accepts one
+  for a project that has never been uploaded, and that is what authorizes the
+  first upload.
 
 If you set an environment name on PyPI, `release.yml`'s `publish` job needs the
 matching `environment:` key. Empty on one side and set on the other fails the
@@ -175,13 +236,13 @@ per package, and only for the packages a change affects, which
 
 A pull request is diffed from its merge base, a push to `main` from the commit
 before it. With nothing to diff against — history the clone has never seen —
-every file counts as changed. Called from another workflow with a `package`, the
-diff is replaced by that one package. The script reads paths on stdin, so what a branch
+every file counts as changed. Called from `release.yml`, the diff is replaced by the
+package being released and the packages depending on it. The script reads paths on stdin, so what a branch
 will run can be seen before pushing it:
 
 ```bash
 git diff --name-only origin/main...HEAD | python .github/scripts/affected.py
-python .github/scripts/affected.py --package settings
+python .github/scripts/affected.py --package utils --dependents
 ```
 
 For each affected package with tests, cells of python 3.12–3.14 against
@@ -219,7 +280,9 @@ installs them into a clean environment and runs the package's tests against
 them. `meta` has no tests, so it gets only this job, and imports every part.
 Between releases the wheels carry development versions, which the `>=0.3.0`
 between siblings would turn down, so they are installed with an override that
-makes every sibling requirement the wheel built in the same job.
+makes every sibling requirement the wheel built in the same job. The override
+ignores the caps as well, which is why `poe lint` checks them on its own, and
+why the release runs one more install, from PyPI, before it uploads.
 
 `uv.lock` is not in the repository, and neither is `.python-version`. These are
 libraries, so what CI installs should be what somebody installing them today

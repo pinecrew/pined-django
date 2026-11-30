@@ -46,6 +46,9 @@ a changelog of its own. The format follows
 
 ### Changed
 
+- Each of the five parts is required within one minor version, `>=0.3.0,<0.4`:
+  a part that breaks its API does so in a new minor version, which takes a
+  release of `pined-django` to reach.
 - Every module of `pined-django` moved to a distribution of its own, which
   `pined-django` depends on; it has no modules left. The import paths of
   `pined.django.logging`, `pined.django.admin`, `pined.django.settings`,

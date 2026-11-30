@@ -2,8 +2,9 @@ name: Release
 
 on:
   push:
-    # `v1.2.3`, and prereleases like `v1.2.3rc1`. The tag is the version.
-    tags: ["v*"]
+    # `<member>-<version>`: `utils-0.3.0`, `pydantic-field-0.3.1rc1`, `meta-0.3.0`.
+    # The prefix is the member, its directory name; the rest is the version.
+    tags: ["*-*"]
 
 concurrency:
   # Not `cancel-in-progress`: an upload interrupted halfway leaves a release
@@ -13,12 +14,101 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The whole matrix, on this exact tag. Nothing reaches PyPI otherwise.
+  # Which member the tag releases. A prefix that is no member's stops the run
+  # here, before anything is tested or built.
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.member.outputs.name }}
+      distribution: ${{ steps.member.outputs.distribution }}
+      version: ${{ steps.member.outputs.version }}
+      directory: ${{ steps.member.outputs.directory }}
+      siblings: ${{ steps.member.outputs.siblings }}
+      prerelease: ${{ steps.member.outputs.prerelease }}
+      groups: ${{ steps.member.outputs.groups }}
+      tests: ${{ steps.member.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: member
+        # Named rather than the default: only then is it `-o pipefail`, and the
+        # script's failure is not lost in `tee`'s success.
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 .github/scripts/affected.py --tag "$TAG" | tee -a "$GITHUB_OUTPUT"
+
+  # The member's matrix, on this exact tag, and the matrices of the members
+  # depending on it: a release that keeps its minor version claims to be
+  # compatible with them, and their tests are what checks the claim. Nothing
+  # reaches PyPI otherwise.
   test:
+    needs: tag
     uses: ./.github/workflows/ci.yml
+    with:
+      package: ${{ needs.tag.outputs.name }}
+      dependents: true
+
+  # What a user installing this release gets: the wheel built here, and every
+  # sibling it requires from PyPI, at the lowest version its range allows.
+  # Everything in `test` installs siblings from the tree, so it cannot tell a
+  # sibling that was never released, or a floor older than the code needs —
+  # both of which would publish a package nobody can install or import.
+  #
+  # A sibling published moments ago may not be on the index yet: re-run the job.
+  pypi:
+    needs: tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          # The oldest python, as `floors` does: the lowest sibling should not
+          # be paired with a python newer than the one it was released for.
+          python-version: "3.12"
+          cache-suffix: release-pypi
+      - run: uv build --package "$DISTRIBUTION" --out-dir dist
+        env:
+          DISTRIBUTION: ${{ needs.tag.outputs.distribution }}
+      - run: uv venv
+      # `--no-sources`: the workspace's `tool.uv.sources` would hand over the
+      # siblings from the tree, which is exactly what this job is not for. The
+      # siblings are named on their own so `lowest-direct` counts them as
+      # direct, and takes their floors rather than their newest release.
+      - name: Install the wheel, and its siblings from PyPI at their floors
+        shell: bash
+        env:
+          SIBLINGS: ${{ needs.tag.outputs.siblings }}
+          TEST_GROUPS: ${{ needs.tag.outputs.groups }}
+          PRERELEASE: ${{ needs.tag.outputs.prerelease == 'true' && '--prerelease=allow' || '' }}
+          TESTS: ${{ needs.tag.outputs.tests }}
+        run: |
+          read -ra siblings <<<"$SIBLINGS"
+          groups=()
+          if [ "$TESTS" = true ]; then
+            for group in $TEST_GROUPS; do groups+=(--group "$group"); done
+          fi
+          uv pip install --no-sources --resolution lowest-direct $PRERELEASE \
+            dist/*.whl "${siblings[@]}" "${groups[@]}"
+      - name: The versions under test
+        run: uv pip list
+      # From the package's directory, `pythonpath` adds it for `tests`; the
+      # code itself comes from site-packages, so it is the wheel under test.
+      - name: Tests against what PyPI serves
+        if: needs.tag.outputs.tests == 'true'
+        working-directory: ${{ needs.tag.outputs.directory }}
+        run: uv run --no-sync pytest
+      - name: Every part imports
+        if: needs.tag.outputs.tests != 'true'
+        run: >-
+          uv run --no-sync python -c "import pined.django.admin, pined.django.autodetector,
+          pined.django.commands, pined.django.db.migrations, pined.django.db.models,
+          pined.django.logging, pined.django.serializers.json, pined.django.settings, pined.django.utils"
 
   publish:
-    needs: test
+    needs: [tag, test, pypi]
     runs-on: ubuntu-latest
     permissions:
       # Trusted publishing: PyPI verifies this workflow's own identity, so
@@ -37,11 +127,16 @@ jobs:
           python-version: "3.14"
           cache-suffix: release
       # No version to set: `pyproject.toml` declares it dynamic, and the build
-      # takes it from the tag this run was started by.
-      - run: uv build
+      # takes it from the member's newest tag, which is the one this run was
+      # started by.
+      - run: uv build --package "$DISTRIBUTION" --out-dir dist
+        env:
+          DISTRIBUTION: ${{ needs.tag.outputs.distribution }}
       - name: The artifacts carry the tag's version
         env:
           TAG: ${{ github.ref_name }}
+          DISTRIBUTION: ${{ needs.tag.outputs.distribution }}
+          VERSION: ${{ needs.tag.outputs.version }}
         run: |
           ls -l dist/
           # A `dev` or `+local` version means the build could not see the tag —
@@ -49,6 +144,20 @@ jobs:
           # something nobody asked for. PyPI rejects local versions outright.
           if ls dist/ | grep -qE 'dev[0-9]|\+'; then
             echo "::error::built a development version; the tag ${TAG} was not visible to the build"
+            exit 1
+          fi
+          # The one sdist and the one wheel of this member, at this version, and
+          # nothing else: a version the build normalized differently from the
+          # tag, or a sibling's file, would go to PyPI under the wrong name.
+          stem="${DISTRIBUTION//-/_}-${VERSION}"
+          for file in dist/*; do
+            case "${file#dist/}" in
+              "${stem}.tar.gz" | "${stem}"-*-*-*.whl) ;;
+              *) echo "::error::${file} is not ${stem}, for the tag ${TAG}"; exit 1 ;;
+            esac
+          done
+          if [ ! -f "dist/${stem}.tar.gz" ] || ! compgen -G "dist/${stem}-*.whl" >/dev/null; then
+            echo "::error::dist/ lacks the sdist or the wheel of ${stem}, for the tag ${TAG}"
             exit 1
           fi
       # PyPA's own action rather than `uv publish`, for the attestations:
