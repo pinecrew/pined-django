@@ -1,9 +1,10 @@
+import os
 import pathlib
 import re
-from typing import Any, ClassVar, Literal, override
+from typing import Any, ClassVar, Literal, Self, override
 
 try:
-    from pydantic import BaseModel, computed_field
+    from pydantic import BaseModel, computed_field, model_validator
 except ImportError as exc:
     msg = 'To use `settings`, install package with "settings" option: pined-django[settings].'
     raise ImportError(msg) from exc
@@ -358,19 +359,36 @@ class Logging(DropUnset, BaseModel):
     """
     `LOGGING`, assembled from the parts a project actually varies.
 
-    Every entry of `log_files` gets a rotating handler of its own, and
-    the logger it is keyed by writes there and nowhere else. The fields
-    that feed `LOGGING` land in the settings module beside it, where
-    django pays them no mind and a reader can still find them.
+    `log_files` sends each logger to a file, to a handler declared in
+    `log_handlers`, or to a list of either; a name found in
+    `log_handlers` is that handler, anything else is a file. A logger named
+    there writes there and nowhere else.
+
+    Every file gets one rotating handler, however many loggers write to
+    it: two handlers on one file both rotate it, and the second deletes
+    what the first rotated. The handler is named by `handler_name`. A
+    relative file sits under `logs_root`, which is only needed for those:
+    console- or Sentry-only logging does without it.
+
+    Note:
+        One handler per file holds within a process. Several worker
+        processes each rotate the file, and the default handler loses
+        logs between them: use one that locks around rollover, such as
+        `concurrent_log_handler.ConcurrentTimedRotatingFileHandler`, or
+        rotate outside the application.
+
+    The fields that feed `LOGGING` land in the settings module beside it,
+    where django pays them no mind and a reader can still find them.
 
     Attributes:
         FORMATTER: Name the single formatter is registered under.
-        ROOT: Handler prefix used for `root_log_file`.
+        NULL: Name of the handler `ignored_loggers` are handed.
+        FILE: Prefix of a file's handler name.
     """
 
     FORMATTER: ClassVar[str] = "verbose"
-    ROOT: ClassVar[str] = "root"
     NULL: ClassVar[str] = "null"
+    FILE: ClassVar[str] = "file:"
 
     logs_root: Unset[pathlib.Path] = UNSET
     log_level: LogLevel = "INFO"
@@ -383,9 +401,18 @@ class Logging(DropUnset, BaseModel):
     handler_options: dict[str, Any] = {"when": "midnight", "backupCount": 10}
     """Keys of the chosen handler class, `maxBytes` and friends included."""
 
-    log_files: dict[str, str] = {}
-    """Logger name to the file it writes, e.g. `{"myapp.api": "api.log"}`."""
-    root_log_file: Unset[str] = UNSET
+    log_handlers: dict[str, dict[str, Any]] = {}
+    """
+    Handlers other than files, by name, as `dictConfig` takes them.
+
+    `formatter` and `level` default to the ones the files get.
+    """
+    log_files: dict[str, str | list[str]] = {}
+    """
+    Logger name to where it writes: `{"myapp.api": ["api.log", "console"]}`.
+    """
+    root_log_file: Unset[str | list[str]] = UNSET
+    """Where the root logger writes, the same way."""
     ignored_loggers: list[str] = []
     """Loggers to silence, handed a `NullHandler` of their own."""
 
@@ -407,8 +434,74 @@ class Logging(DropUnset, BaseModel):
         if self.logs_root:
             self.logs_root.mkdir(parents=True, exist_ok=True)
 
-    def _handler_name(self, logger: str) -> str:
-        return f"{logger}_file"
+    @model_validator(mode="after")
+    def _check_handler_names(self) -> Self:
+        """
+        Keeps `log_handlers` clear of the names generated here.
+
+        Raises:
+            ValueError: For a handler named like a file's or the null one.
+        """
+
+        if taken := [name for name in self.log_handlers if name == self.NULL or name.startswith(self.FILE)]:
+            msg = f"log_handlers: {', '.join(taken)} clash with generated handler names"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _check_files_have_a_root(self) -> Self:
+        """
+        Refuses a relative file with no `logs_root` to put it under.
+
+        Raises:
+            ValueError: For a relative file while `logs_root` is unset.
+        """
+
+        if self.logs_root:
+            return self
+
+        targets = [*self.log_files.values(), *([self.root_log_file] if self.root_log_file else [])]
+        names = {name for value in targets for name in self._handler_names(value)}
+        if relative := sorted(
+            name.removeprefix(self.FILE)
+            for name in names
+            if name.startswith(self.FILE) and not pathlib.PurePath(name.removeprefix(self.FILE)).is_absolute()
+        ):
+            msg = f"{', '.join(relative)}: a relative log file needs logs_root"
+            raise ValueError(msg)
+        return self
+
+    def handler_name(self, target: str) -> str:
+        """
+        Name of the handler `target` stands for in `LOGGING`.
+
+        A file is named after its normalized path, so `"./api.log"` and
+        `"api.log"` share one handler.
+
+        Args:
+            target: A name in `log_handlers`, or a file.
+
+        Returns:
+            The handler's name.
+        """
+
+        if target in self.log_handlers:
+            return target
+        return f"{self.FILE}{pathlib.PurePath(os.path.normpath(target)).as_posix()}"
+
+    def _handler_names(self, targets: str | list[str]) -> list[str]:
+        """
+        Handlers of one logger, each once, in the order given.
+
+        Args:
+            targets: A `log_files` value.
+
+        Returns:
+            The handler names.
+        """
+
+        targets = [targets] if isinstance(targets, str) else targets
+        return list(dict.fromkeys(self.handler_name(target) for target in targets))
 
     @computed_field
     def logging(self) -> Unset[dict[str, Any]]:
@@ -416,15 +509,29 @@ class Logging(DropUnset, BaseModel):
         Builds the `dictConfig` out of the fields above.
 
         Returns:
-            `UNSET` while `logs_root` is unset, so that `LOGGING` is not
+            `UNSET` while nothing here is set, so that `LOGGING` is not
             written at all and django's own configuration stands.
         """
 
-        if not self.logs_root:
+        if not any((self.logs_root, self.log_files, self.root_log_file, self.log_handlers, self.ignored_loggers)):
             return UNSET
 
-        root = {self.ROOT: self.root_log_file} if self.root_log_file else {}
-        files: dict[str, str] = self.log_files | root
+        routes = {logger: self._handler_names(targets) for logger, targets in self.log_files.items()}
+        root: list[str] = self._handler_names(self.root_log_file) if self.root_log_file else []
+        shared = {"level": self.log_level, "formatter": self.FORMATTER}
+        files = {
+            name: {
+                "class": self.handler_class,
+                **shared,
+                # Relative only with `logs_root`, as `_check_files_have_a_root` made sure.
+                "filename": pathlib.Path(self.logs_root or "") / name.removeprefix(self.FILE),
+                **self.handler_options,
+            }
+            for names in [*routes.values(), root]
+            for name in names
+            if name not in self.log_handlers
+        }
+
         config: dict[str, Any] = {
             "version": 1,
             "disable_existing_loggers": False,
@@ -433,28 +540,20 @@ class Logging(DropUnset, BaseModel):
             },
             "handlers": {
                 **({self.NULL: {"class": "logging.NullHandler"}} if self.ignored_loggers else {}),
-                **{
-                    self._handler_name(logger): {
-                        "class": self.handler_class,
-                        "level": self.log_level,
-                        "formatter": self.FORMATTER,
-                        "filename": self.logs_root / filename,
-                        **self.handler_options,
-                    }
-                    for logger, filename in files.items()
-                },
+                **files,
+                **{name: shared | options for name, options in self.log_handlers.items()},
             },
             "loggers": {
                 **{
-                    logger: {"handlers": [self._handler_name(logger)], "level": self.log_level, "propagate": False}
-                    for logger in self.log_files
+                    logger: {"handlers": handlers, "level": self.log_level, "propagate": False}
+                    for logger, handlers in routes.items()
                 },
                 **{logger: {"handlers": [self.NULL], "propagate": False} for logger in self.ignored_loggers},
             },
         }
 
-        if self.root_log_file:
-            config["root"] = {"handlers": [self._handler_name(self.ROOT)], "level": self.log_level}
+        if root:
+            config["root"] = {"handlers": root, "level": self.log_level}
 
         return config
 

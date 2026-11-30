@@ -34,6 +34,7 @@ EXPECTED_DEFAULTS: dict[str, dict[str, Any]] = {
         "LOG_DATEFMT": "%Y-%m-%d %H:%M:%S %z",
         "HANDLER_CLASS": "logging.handlers.TimedRotatingFileHandler",
         "HANDLER_OPTIONS": {"when": "midnight", "backupCount": 10},
+        "LOG_HANDLERS": {},
         "LOG_FILES": {},
         "IGNORED_LOGGERS": [],
     },

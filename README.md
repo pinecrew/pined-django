@@ -587,8 +587,8 @@ framework's `UNAUTHENTICATED_USER` — all declared `Unset[T | None]`, all left 
 #### Logging
 
 `mixins.Logging` builds the whole `dictConfig` from the parts projects vary.
-Each entry of `log_files` gets a rotating handler, and the logger it is keyed by
-writes there and nowhere else:
+`log_files` sends each logger to a file, and the logger writes there and nowhere
+else. A relative file sits under `logs_root`:
 
 ```python
 class Logging(mixins.Logging):
@@ -599,13 +599,48 @@ class Logging(mixins.Logging):
     ignored_loggers: list[str] = ["PIL"]        # handed a NullHandler
 ```
 
-`handler_class` and `handler_options` choose the handler and its keys
+Every file gets one rotating handler, named `file:<path>`, however many loggers
+write to it — two handlers on one file would both rotate it, and the second
+would delete what the first rotated. So a third-party logger can share a file
+with yours: `{"myapp.actions": "actions.log", "audit": "actions.log"}`.
+
+A logger can also write to several places. A list mixes files with handlers
+declared in `log_handlers`, which take the shared formatter and level unless
+they set their own; a name found in `log_handlers` is that handler, anything
+else is a file. `root_log_file` takes the same:
+
+```python
+class Logging(mixins.Logging):
+    log_handlers: dict[str, dict[str, Any]] = {"console": {"class": "logging.StreamHandler"}}
+    log_files: dict[str, str | list[str]] = {"myapp.api": ["api.log", "console"]}
+    root_log_file: str | list[str] = ["myproject.log", "console"]
+```
+
+`handler_class` and `handler_options` choose the file handler and its keys
 (`TimedRotatingFileHandler` at midnight, keeping ten, by default); `log_format`
-and `log_datefmt` set the single formatter. `logs_root` left unset produces no
-`LOGGING` at all, leaving Django's own configuration alone.
+and `log_datefmt` set the single formatter.
+
+`logs_root` is only needed for relative files: console- or Sentry-only logging
+does without it, and so does an absolute path. With no logging field set, there
+is no `LOGGING` at all, leaving Django's own configuration alone.
 
 The directory is created when the config is built, since `dictConfig` opens
 every file as it goes.
+
+One handler per file holds within a process, not across them. Under gunicorn or
+uvicorn with several workers, each worker has its own handler on the same file,
+each rolls it over at midnight, and the last one deletes what the others
+rotated. Python's rotating handlers are not built for that, so pick one that is:
+
+- A handler that locks around rollover, such as
+  [`concurrent-log-handler`](https://github.com/Preston-Landers/concurrent-log-handler).
+  It takes the same keys as the default, so only the class changes:
+  `handler_class = "concurrent_log_handler.ConcurrentTimedRotatingFileHandler"`.
+- `logging.handlers.WatchedFileHandler`, with `logrotate` rotating the files
+  outside the application. It takes none of the default keys, so set
+  `handler_options = {}` with it.
+- No files: a `StreamHandler` in `log_handlers` for a container runtime to
+  collect, or a `SysLogHandler` for the host's syslog to write and rotate.
 
 #### Third-party stubs
 

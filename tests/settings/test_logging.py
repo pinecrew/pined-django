@@ -2,8 +2,9 @@
 `mixins.Logging` — the one mixin that builds something.
 
 It turns a handful of fields into a whole `dictConfig`: one rotating
-handler per logger named in `log_files`, an optional root handler, and a
-`NullHandler` for the loggers to be silenced.
+handler per file named in `log_files`, the handlers declared beside them,
+an optional root logger, and a `NullHandler` for the loggers to be
+silenced.
 """
 
 import logging.config
@@ -11,6 +12,8 @@ import pathlib
 import shutil
 from typing import Any
 
+import pytest
+from pydantic import ValidationError
 from pydantic_settings import SettingsConfigDict
 
 from pined.django.settings import UNSET, DjangoSettings, UnsetType, mixins
@@ -32,9 +35,9 @@ def build(logs_root: pathlib.Path | UnsetType = UNSET, **fields: Any) -> dict[st
     return Settings(logs_root=logs_root, **fields).model_dump(by_alias=True)
 
 
-def test_no_logs_root_leaves_django_alone() -> None:
+def test_nothing_set_leaves_django_alone() -> None:
     """
-    Without a directory to write into there is no configuration at all.
+    Without anything to configure there is no configuration at all.
     """
 
     assert "LOGGING" not in build()
@@ -79,14 +82,14 @@ def test_the_whole_config(tmp_path: pathlib.Path) -> None:
         "formatters": {"verbose": {"style": "{", "format": "{message}", "datefmt": "%H:%M"}},
         "handlers": {
             "null": {"class": "logging.NullHandler"},
-            "myapp.api_file": handler | {"filename": logs / "api.log"},
-            "root_file": handler | {"filename": logs / "everything.log"},
+            "file:api.log": handler | {"filename": logs / "api.log"},
+            "file:everything.log": handler | {"filename": logs / "everything.log"},
         },
         "loggers": {
-            "myapp.api": {"handlers": ["myapp.api_file"], "level": "DEBUG", "propagate": False},
+            "myapp.api": {"handlers": ["file:api.log"], "level": "DEBUG", "propagate": False},
             "PIL": {"handlers": ["null"], "propagate": False},
         },
-        "root": {"handlers": ["root_file"], "level": "DEBUG"},
+        "root": {"handlers": ["file:everything.log"], "level": "DEBUG"},
     }
     # `LOGGING_CONFIG` names the callable, and is nothing to do with the dict.
     assert dumped["LOGGING_CONFIG"] == "logging.config.dictConfig"
@@ -137,7 +140,8 @@ def test_the_result_is_something_dictconfig_accepts(tmp_path: pathlib.Path) -> N
 
     config = build(
         tmp_path,
-        log_files={"myapp.api": "api.log"},
+        log_handlers={"console": {"class": "logging.StreamHandler"}},
+        log_files={"myapp.api": ["api.log", "console"], "audit": "api.log"},
         root_log_file="everything.log",
         ignored_loggers=["PIL"],
     )["LOGGING"]
@@ -146,6 +150,88 @@ def test_the_result_is_something_dictconfig_accepts(tmp_path: pathlib.Path) -> N
 
     try:
         logging.getLogger("myapp.api").info("hello")
-        assert (tmp_path / "api.log").exists()
+        logging.getLogger("audit").info("from a library")
+        assert (tmp_path / "api.log").read_text().count("\n") == 2
     finally:
         logging.config.dictConfig({"version": 1, "disable_existing_loggers": False})
+
+
+def test_loggers_sharing_a_file_share_its_handler(tmp_path: pathlib.Path) -> None:
+    """
+    One file, one handler, however it is spelled and whoever writes it.
+
+    Two rotating handlers on one file both roll it over at midnight, and
+    the second deletes what the first rotated: a day of logs gone.
+    """
+
+    config = build(
+        tmp_path,
+        log_files={"myapp.actions": "actions.log", "audit": "./actions.log"},
+        root_log_file="actions.log",
+    )["LOGGING"]
+
+    assert list(config["handlers"]) == ["file:actions.log"]
+    assert config["loggers"]["myapp.actions"]["handlers"] == ["file:actions.log"]
+    assert config["loggers"]["audit"]["handlers"] == ["file:actions.log"]
+    assert config["root"]["handlers"] == ["file:actions.log"]
+
+
+def test_a_logger_writes_to_several_places(tmp_path: pathlib.Path) -> None:
+    """
+    A list sends one logger to files and declared handlers alike.
+
+    A declared handler takes the shared formatter and level unless it says
+    otherwise.
+    """
+
+    config = build(
+        tmp_path,
+        log_handlers={"console": {"class": "logging.StreamHandler"}, "alerts": {"class": "x.Y", "level": "ERROR"}},
+        log_files={"myapp": ["app.log", "console", "alerts", "app.log"], "myapp.jobs": "console"},
+        root_log_file=["console"],
+    )["LOGGING"]
+
+    assert config["loggers"]["myapp"]["handlers"] == ["file:app.log", "console", "alerts"]
+    assert config["loggers"]["myapp.jobs"]["handlers"] == ["console"]
+    assert config["root"]["handlers"] == ["console"]
+    assert set(config["handlers"]) == {"file:app.log", "console", "alerts"}
+    assert config["handlers"]["console"] == {"class": "logging.StreamHandler", "level": "INFO", "formatter": "verbose"}
+    assert config["handlers"]["alerts"]["level"] == "ERROR"
+
+
+@pytest.mark.parametrize("name", ["null", "file:app.log"])
+def test_a_declared_handler_cannot_take_a_generated_name(tmp_path: pathlib.Path, name: str) -> None:
+    """
+    Otherwise one would silently replace the other in `LOGGING`.
+    """
+
+    with pytest.raises(ValidationError, match="clash with generated handler names"):
+        build(tmp_path, log_handlers={name: {"class": "logging.StreamHandler"}})
+
+
+def test_logging_without_files_needs_no_logs_root(tmp_path: pathlib.Path) -> None:
+    """
+    `logs_root` is there for files; console- or Sentry-only logging is not.
+
+    An absolute file has a place of its own, and needs no root either.
+    """
+
+    config = build(
+        log_handlers={"console": {"class": "logging.StreamHandler"}},
+        log_files={"myapp": ["console", str(tmp_path / "app.log")]},
+        root_log_file="console",
+    )["LOGGING"]
+
+    assert config["root"]["handlers"] == ["console"]
+    assert config["handlers"][f"file:{(tmp_path / 'app.log').as_posix()}"]["filename"] == tmp_path / "app.log"
+
+
+def test_a_relative_file_needs_logs_root() -> None:
+    """
+    Relative to what would otherwise be the working directory of whoever
+    started the process — a different place under systemd, a container and
+    a shell.
+    """
+
+    with pytest.raises(ValidationError, match=r"app\.log: a relative log file needs logs_root"):
+        build(log_files={"myapp": "app.log"})
