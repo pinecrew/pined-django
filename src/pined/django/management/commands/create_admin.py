@@ -47,8 +47,32 @@ class Command(BaseCommand):
     def get_model(self) -> type[AbstractBaseUser]:
         return get_user_model()
 
+    def get_username_field(self) -> str:
+        return getattr(self.Model, "USERNAME_FIELD", "username")
+
     def get_fields(self) -> Iterable[str]:
-        return sorted({getattr(self.Model, "USERNAME_FIELD", "username"), "password", *self.Model.REQUIRED_FIELDS})
+        return sorted({self.get_username_field(), "password", *self.Model.REQUIRED_FIELDS})
+
+    def get_flags(self, field: str) -> tuple[list[str], list[str]]:
+        """
+        Flags a field is given, short ones apart from long ones.
+
+        `USERNAME_FIELD` also answers to `-u/--username`, whatever it is
+        called, so a start-up script outlives a change of user model —
+        unless a field of that name is required too and needs the flag.
+
+        Args:
+            field: Field name.
+
+        Returns:
+            Short flags to try, and long flags to take.
+        """
+
+        short, long = [f"-{field[0]}"], [f"--{field}"]
+        if field == self.get_username_field() and "username" not in self.get_fields():
+            short.append("-u")
+            long.append("--username")
+        return list(dict.fromkeys(short)), long
 
     def get_default(self, name: str) -> Any:
         # A concrete field: the names come from `get_fields`, and none of
@@ -72,11 +96,16 @@ class Command(BaseCommand):
                 "default": self.get_default(field) if settings.DEBUG else None,
             }
 
-            try:
-                parser.add_argument(f"-{field[0]}", f"--{field}", **kwargs)
-            except argparse.ArgumentError:
-                # Initial already spoken for, by a sibling field or by Django's own -h/-v.
-                parser.add_argument(f"--{field}", **kwargs)
+            short, long = self.get_flags(field)
+            # All the short flags, each alone, none: an initial may already be
+            # spoken for, by a sibling field or by Django's own -h/-v.
+            attempts: list[list[str]] = [short, *([flag] for flag in short), []]
+            for flags in attempts:
+                try:
+                    parser.add_argument(*flags, *long, dest=field, **kwargs)
+                    break
+                except argparse.ArgumentError:
+                    continue
 
     @override
     def handle(self, *args, **options) -> None:

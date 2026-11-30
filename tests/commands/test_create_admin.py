@@ -2,12 +2,18 @@
 `create_admin` — the superuser a start-up sequence makes for itself.
 """
 
+import argparse
 import io
+from collections.abc import Iterator
 
 import pytest
+from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.db import OperationalError, connection
+from django.db import OperationalError, connection, models
+from django.test.utils import isolate_apps
+
+from pined.django.management.commands.create_admin import Command
 
 
 def run(**options: str) -> str:
@@ -70,3 +76,72 @@ def test_a_database_that_cannot_hold_a_user_is_an_error() -> None:
 
     with pytest.raises(OperationalError):
         run()
+
+
+@pytest.fixture
+def email_user() -> Iterator[tuple[type[AbstractBaseUser], type[AbstractBaseUser]]]:
+    """
+    Two user models keyed by email: one with no `username` at all, one
+    with a `username` required on its own.
+
+    Kept to a registry of their own, or the migration check of `testapp`
+    finds two models with no migration behind them.
+    """
+
+    with isolate_apps("tests.testapp"):
+
+        class EmailUser(AbstractBaseUser):
+            email = models.EmailField(unique=True)
+            USERNAME_FIELD = "email"
+
+            class Meta:
+                app_label = "testapp"
+
+        class EmailUserWithUsername(AbstractBaseUser):
+            email = models.EmailField(unique=True)
+            username = models.CharField(max_length=150)
+            USERNAME_FIELD = "email"
+            REQUIRED_FIELDS = ["username"]
+
+            class Meta:
+                app_label = "testapp"
+
+        yield EmailUser, EmailUserWithUsername
+
+
+def parse(model: type[AbstractBaseUser], *arguments: str) -> argparse.Namespace:
+    """
+    Parse `arguments` the way the command would for `model`.
+    """
+
+    class ForModel(Command):
+        def get_model(self) -> type[AbstractBaseUser]:
+            return model
+
+    return ForModel().create_parser("manage.py", "create_admin").parse_args(arguments)
+
+
+@pytest.mark.parametrize("flag", ["-u", "--username", "-e", "--email"])
+def test_username_names_the_username_field_whatever_it_is(
+    email_user: tuple[type[AbstractBaseUser], type[AbstractBaseUser]], flag: str
+) -> None:
+    """
+    A start-up script outlives a move from a username to an email model.
+    """
+
+    options = parse(email_user[0], flag, "a@b.c", "-p", "x")
+
+    assert options.email == "a@b.c"
+    assert not hasattr(options, "username")
+
+
+def test_a_username_field_of_its_own_keeps_its_flag(
+    email_user: tuple[type[AbstractBaseUser], type[AbstractBaseUser]],
+) -> None:
+    """
+    Where `username` is a required field, the alias steps aside.
+    """
+
+    options = parse(email_user[1], "-e", "a@b.c", "-u", "root", "-p", "x")
+
+    assert (options.email, options.username) == ("a@b.c", "root")

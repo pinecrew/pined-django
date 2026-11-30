@@ -889,6 +889,10 @@ Arguments are derived from the user model — `USERNAME_FIELD`, `password` and
 everything in `REQUIRED_FIELDS` — so a custom user model needs no configuration.
 Each gets a short flag where its initial is free.
 
+`-u/--username` always names `USERNAME_FIELD`, whatever the field is called, so
+a start-up script survives a move to an email-keyed model. The exception is a
+model that also requires a field called `username`: the flag is that field's.
+
 Under `DEBUG` every argument has a default, keyed by field type, and the command
 runs bare. Otherwise every argument is required.
 
