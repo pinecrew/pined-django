@@ -115,6 +115,9 @@ line-length = 120
 target-version = "py312"
 output-format = "grouped"
 show-fixes = true
+# PEP 420 namespaces, with no `__init__.py` on purpose: the distributions share
+# them, and one such file would shadow every other distribution's modules.
+namespace-packages = ["src/pined", "src/pined/django", "src/pined/django/db"]
 
 [tool.ruff.format]
 quote-style = "double"

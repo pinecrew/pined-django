@@ -16,5 +16,5 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.sessions",
     "django.contrib.admin",
-    "pined.django",
+    "pined.django.commands",
 ]

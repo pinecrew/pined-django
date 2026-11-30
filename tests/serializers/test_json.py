@@ -7,22 +7,12 @@ import decimal
 import json
 import uuid
 
-import pydantic
 import pytest
 from django.db import connection
 
 from pined.django.serializers.json import JSONEncoder
 
 CYRILLIC = {"город": "Кострома"}
-
-
-class Model(pydantic.BaseModel):
-    """
-    Something with a `model_dump` and a value plain json cannot hold.
-    """
-
-    when: datetime.date = datetime.date(2020, 1, 1)
-    where: str = "Кострома"
 
 
 def test_non_ascii_survives_json_dumps() -> None:
@@ -64,7 +54,6 @@ def test_the_other_parameters_still_arrive() -> None:
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        pytest.param(Model(), '{"when": "2020-01-01", "where": "Кострома"}', id="a-pydantic-model"),
         pytest.param(datetime.date(2020, 1, 1), '"2020-01-01"', id="what-django-already-handled"),
         pytest.param(decimal.Decimal("1.5"), '"1.5"', id="a-decimal"),
         pytest.param(uuid.UUID(int=0), '"00000000-0000-0000-0000-000000000000"', id="a-uuid"),
@@ -72,10 +61,28 @@ def test_the_other_parameters_still_arrive() -> None:
 )
 def test_what_it_can_encode(value: object, expected: str) -> None:
     """
-    A pydantic model goes through `model_dump`; the rest is django's.
+    What django's encoder handled already still gets through.
     """
 
     assert json.dumps(value, cls=JSONEncoder) == expected
+
+
+def test_a_pydantic_model_goes_through_model_dump() -> None:
+    """
+    Only where pydantic is installed; the encoder does not require it.
+    """
+
+    pydantic = pytest.importorskip("pydantic")
+
+    class Model(pydantic.BaseModel):
+        """
+        Something with a `model_dump` and a value plain json cannot hold.
+        """
+
+        when: datetime.date = datetime.date(2020, 1, 1)
+        where: str = "Кострома"
+
+    assert json.dumps(Model(), cls=JSONEncoder) == '{"when": "2020-01-01", "where": "Кострома"}'
 
 
 def test_what_it_still_refuses() -> None:

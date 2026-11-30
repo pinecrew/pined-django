@@ -10,11 +10,11 @@ from functools import cached_property
 from typing import TYPE_CHECKING, cast, dataclass_transform, overload, override
 
 import pydantic
-
 from django.db import models
 from django.db.migrations.operations.base import Operation, OperationCategory
 from django.db.migrations.questioner import InteractiveMigrationQuestioner
-from pined.django.db.autodetector import FieldContext, MigrationGenerator
+
+from pined.django.autodetector import FieldContext, MigrationGenerator
 from pined.django.serializers.json import JSONEncoder
 from pined.django.utils.nested import Dig
 
@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from typing import Any, Literal, Protocol
 
     from _typeshed import DataclassInstance
-
     from django.db.backends.base.base import BaseDatabaseWrapper
     from django.db.backends.base.schema import BaseDatabaseSchemaEditor
     from django.db.migrations.state import ProjectState
@@ -743,9 +742,10 @@ class PydanticFieldGenerator(MigrationGenerator):
     """
     Emits `AlterPydantic` for `PydanticField`s whose schema is new or changed.
 
-    Registered for `PydanticField` by default — see
-    `pined.django.db.autodetector`. A removed field needs nothing: its schema
-    files stay for the migrations that still refer to them.
+    A project registers it for `PydanticField` in
+    `PINED["MIGRATION_GENERATORS"]` — see `pined.django.autodetector`. A
+    removed field needs nothing: its schema files stay for the migrations
+    that still refer to them.
     """
 
     @override

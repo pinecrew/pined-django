@@ -19,9 +19,16 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.admin",
     # Wraps django's migration autodetector with the `PydanticField` generator.
-    "pined.django",
+    "pined.django.autodetector",
+    "pined.django.commands",
     "tests.testapp",
 ]
+
+PINED = {
+    "MIGRATION_GENERATORS": {
+        "pined.django.db.models.PydanticField": "pined.django.db.pydantic_field.migrations.PydanticFieldGenerator",
+    },
+}
 
 MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",

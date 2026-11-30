@@ -1,5 +1,5 @@
 """
-`pined.django.db.autodetector` — generators registered per field type.
+`pined.django.autodetector` — generators registered per field type.
 
 A field type of its own and a generator that records what it was asked
 stand in for `PydanticField`, so what is under test is the dispatch and the
@@ -31,10 +31,8 @@ from django.db.migrations.state import ModelState, ProjectState
 from django.test import override_settings
 from django.test.utils import isolate_apps
 
-from pined.django.db import autodetector
-from pined.django.db.autodetector import FieldContext, MigrationGenerator
-from pined.django.db.models import PydanticField
-from pined.django.db.pydantic_field.migrations import PydanticFieldGenerator
+from pined.django.autodetector import FieldContext, MigrationGenerator, generators
+from tests import conf
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -140,7 +138,7 @@ def _recorder() -> Iterable[None]:
     """
 
     Recorder.contexts = []
-    with override_settings(PINED_MIGRATION_GENERATORS=GENERATORS):
+    with override_settings(PINED={"MIGRATION_GENERATORS": GENERATORS}):
         yield
 
 
@@ -316,7 +314,7 @@ def test_none_switches_a_generator_off() -> None:
     An entry of `None` beats a parent's generator.
     """
 
-    with override_settings(PINED_MIGRATION_GENERATORS={**GENERATORS, f"{__name__}.SubTaggedField": None}):
+    with override_settings(PINED={"MIGRATION_GENERATORS": {**GENERATORS, f"{__name__}.SubTaggedField": None}}):
         operations = detect(state(), state(model("Terminal", tag=SubTaggedField())))
 
     assert describe(operations) == ["CreateModel"]
@@ -333,31 +331,44 @@ def test_another_app_named_leaves_this_one_alone() -> None:
     assert Recorder.contexts == []
 
 
-def test_the_defaults_reach_pydantic_field() -> None:
-    """
-    A project that sets nothing still gets `AlterPydantic`. The entry is
-    a dotted path into an optional extra, so nothing but this would notice
-    it going stale.
-    """
-
-    with override_settings(PINED_MIGRATION_GENERATORS={}):
-        entry = autodetector.registry().lookup(PydanticField)
-
-    assert entry is PydanticFieldGenerator
-
-
 def test_a_path_that_does_not_import_is_an_error() -> None:
     """
-    The setting's own entries are not skipped the way defaults are.
+    It is reported, not skipped.
     """
 
-    with override_settings(PINED_MIGRATION_GENERATORS={f"{__name__}.TaggedField": "nowhere.Generator"}):
+    with override_settings(PINED={"MIGRATION_GENERATORS": {f"{__name__}.TaggedField": "nowhere.Generator"}}):
         with pytest.raises(ImproperlyConfigured, match=r"nowhere\.Generator"):
-            autodetector.registry()
+            generators.registry()
 
-        [error] = autodetector.check_generators()
+        [error] = generators.check_generators()
 
-    assert error.id == "pined.django.E004"
+    assert error.id == "pined.autodetector.E002"
+
+
+def test_pined_without_the_key_registers_nothing() -> None:
+    """
+    `PINED` is shared by every part, so the other parts' keys alone are no
+    registration.
+    """
+
+    with override_settings(PINED={"UPTIME_STAMP_PATH": "/run/myapp/uptime"}):
+        assert generators.registry().entries == {}
+
+
+@pytest.mark.parametrize(
+    ("pined", "message"),
+    [
+        (["MIGRATION_GENERATORS"], r"^PINED must be a dict\.$"),
+        ({"MIGRATION_GENERATORS": ["myapp.fields.EncryptedField"]}, r'^PINED\["MIGRATION_GENERATORS"\] must be'),
+    ],
+)
+def test_a_setting_of_the_wrong_shape_is_an_error(pined: object, message: str) -> None:
+    """
+    Neither `PINED` nor its key is read as anything but a dict.
+    """
+
+    with override_settings(PINED=pined), pytest.raises(ImproperlyConfigured, match=message):
+        generators.registry()
 
 
 @isolate_apps("tests.testapp")
@@ -375,21 +386,22 @@ def test_a_field_without_a_generator_is_an_error() -> None:
 
     app_config = SimpleNamespace(get_models=lambda: [Gadget])
 
-    with override_settings(PINED_MIGRATION_GENERATORS={}):
-        [error] = autodetector.check_generators([cast("Any", app_config)])
-    with override_settings(PINED_MIGRATION_GENERATORS={f"{__name__}.TaggedField": None}):
-        switched_off = autodetector.check_generators([cast("Any", app_config)])
+    with override_settings(PINED={"MIGRATION_GENERATORS": {}}):
+        [error] = generators.check_generators([cast("Any", app_config)])
+    with override_settings(PINED={"MIGRATION_GENERATORS": {f"{__name__}.TaggedField": None}}):
+        switched_off = generators.check_generators([cast("Any", app_config)])
 
-    assert (error.id, error.obj) == ("pined.django.E003", Gadget._meta.get_field("tag"))
+    assert (error.id, error.obj) == ("pined.autodetector.E001", Gadget._meta.get_field("tag"))
     assert switched_off == []
 
 
 def test_the_project_checks_out() -> None:
     """
-    `testapp`'s `PydanticField`s are served by the default entry.
+    `testapp`'s `PydanticField`s are served by the entry in `tests.conf`.
     """
 
-    assert autodetector.check_generators() == []
+    with override_settings(PINED=conf.PINED):
+        assert generators.check_generators() == []
 
 
 class Pair(MigrationGenerator):
@@ -431,7 +443,7 @@ def test_the_operations_of_one_call_keep_their_order() -> None:
     Each operation after the first depends on the one before it.
     """
 
-    with override_settings(PINED_MIGRATION_GENERATORS={f"{__name__}.TaggedField": f"{__name__}.Pair"}):
+    with override_settings(PINED={"MIGRATION_GENERATORS": {f"{__name__}.TaggedField": f"{__name__}.Pair"}}):
         operations = detect(state(), state(model("Terminal", tag=TaggedField())))
 
     assert describe(operations) == ["CreateModel", "first terminal.tag", "second terminal.tag"]
@@ -445,7 +457,7 @@ def test_a_dependency_on_another_app_is_kept() -> None:
 
     owner = ModelState("anotherapp", "Owner", [("id", models.AutoField(primary_key=True))])
     generators = {f"{__name__}.TaggedField": f"{__name__}.ElsewhereDependent"}
-    with override_settings(PINED_MIGRATION_GENERATORS=generators):
+    with override_settings(PINED={"MIGRATION_GENERATORS": generators}):
         questioner = MigrationQuestioner(dry_run=True)
         after = state(model("Terminal", tag=TaggedField()), owner)
         changes = MigrationAutodetector(state(), after, questioner)._detect_changes()
@@ -466,7 +478,7 @@ def test_a_dependency_of_our_own_is_answered_by_its_predicate() -> None:
 
     detector = MigrationAutodetector(ProjectState(), ProjectState())
     target = Marker("created", "terminal", "tag")
-    dependency = autodetector.depends_on("otherapp", lambda operation: operation is target, "target")
+    dependency = generators.depends_on("otherapp", lambda operation: operation is target, "target")
 
     assert detector.check_dependency(target, dependency)
     assert not detector.check_dependency(Marker("created", "terminal", "tag"), dependency)
@@ -479,7 +491,7 @@ def test_the_wrap_goes_on_once() -> None:
 
     sort, check = MigrationAutodetector._sort_migrations, MigrationAutodetector.check_dependency
 
-    assert autodetector.install()
+    assert generators.install()
     assert (MigrationAutodetector._sort_migrations, MigrationAutodetector.check_dependency) == (sort, check)
     assert getattr(sort, "_pined_migration_generators", False)
     assert getattr(check, "_pined_migration_generators", False)

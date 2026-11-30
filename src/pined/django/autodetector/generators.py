@@ -5,23 +5,28 @@ Django's autodetector notices only what a field's `deconstruct()` tells it,
 and has no public seam for adding operations of one's own. This module wraps
 the private method that sits between the operation generators and the
 migrations built out of them, and hands every field whose type is registered
-in the `PINED_MIGRATION_GENERATORS` setting to its `MigrationGenerator`. It
+in the `PINED["MIGRATION_GENERATORS"]` setting to its `MigrationGenerator`. It
 also wraps the method that tells whether an operation satisfies a dependency,
 so the operations a generator returns take part in django's own ordering.
 
-The wrap goes on `MigrationAutodetector` itself, when the `pined.django` app
-is ready. So it works with django's own `makemigrations` and `migrate`, with
-any command or autodetector subclass a third-party app brings, and with a
-test that builds an autodetector by hand.
+The wrap goes on `MigrationAutodetector` itself, when the
+`pined.django.autodetector` app is ready. So it works with django's own
+`makemigrations` and `migrate`, with any command or autodetector subclass a
+third-party app brings, and with a test that builds an autodetector by hand.
 
 Example:
     ```python
-    PINED_MIGRATION_GENERATORS = {
-        "myapp.fields.EncryptedField": "myapp.generators.EncryptedGenerator",
-        # switch off the generator a field type has by default
-        "pined.django.db.models.PydanticField": None,
+    PINED = {
+        "MIGRATION_GENERATORS": {
+            "myapp.fields.SecretField": "myapp.generators.SecretGenerator",
+            # a subclass that goes without its parent's generator
+            "myapp.fields.PlainSecretField": None,
+        },
     }
     ```
+
+    Nothing is registered but what the setting lists, `PydanticField`
+    included.
 """
 
 from __future__ import annotations
@@ -47,21 +52,19 @@ if TYPE_CHECKING:
     from django.db.migrations.operations.base import Operation
     from django.db.migrations.questioner import MigrationQuestioner
 
-__all__ = ["SETTING", "FieldContext", "MigrationGenerator", "install"]
+__all__ = ["KEY", "SETTING", "FieldContext", "MigrationGenerator", "depends_on", "install"]
 
-SETTING: Final = "PINED_MIGRATION_GENERATORS"
-
-DEFAULTS: Final[dict[str, str | None]] = {
-    "pined.django.db.models.PydanticField": "pined.django.db.pydantic_field.migrations.PydanticFieldGenerator",
-}
+SETTING: Final = "PINED"
 """
-Generators every project gets, merged under the setting.
-
-An entry applies only where its field type imports: a field that cannot be
-imported cannot be on a model either, and that is how a default for an
-optional extra stays out of an install without it. A generator that does
-not import while its field does is an error all the same.
+The setting holding every option of pined-django, one key per part.
 """
+
+KEY: Final = "MIGRATION_GENERATORS"
+"""
+The key under `SETTING` that maps field types to their generators.
+"""
+
+_NAME: Final = f'{SETTING}["{KEY}"]'
 
 REQUIRES_GENERATOR: Final = "requires_migration_generator"
 """
@@ -126,7 +129,7 @@ class MigrationGenerator:
     """
     Builds the operations a field type needs beyond django's own.
 
-    Subclass it and register the subclass in `PINED_MIGRATION_GENERATORS`
+    Subclass it and register the subclass in `PINED["MIGRATION_GENERATORS"]`
     against a field type. One instance serves a whole autodetector run, and
     is built with no arguments.
 
@@ -216,7 +219,7 @@ type Entry = type[MigrationGenerator] | _Missing | None
 @dataclass(frozen=True)
 class Registry:
     """
-    `PINED_MIGRATION_GENERATORS` merged over `DEFAULTS`, imported.
+    `PINED["MIGRATION_GENERATORS"]`, imported.
     """
 
     entries: dict[type[models.Field[Any, Any]], type[MigrationGenerator] | None]
@@ -245,22 +248,25 @@ def registry() -> Registry:
 
     Raises:
         ImproperlyConfigured: The setting is not a mapping, or one of its
-            own entries does not import.
+            entries does not import.
     """
 
-    configured = getattr(settings, SETTING, {})
+    options = getattr(settings, SETTING, {})
+    if not isinstance(options, dict):
+        msg = f"{SETTING} must be a dict."
+        raise ImproperlyConfigured(msg)
+
+    configured = options.get(KEY, {})
     if not isinstance(configured, dict):
-        msg = f"{SETTING} must be a dict of field paths to generator paths or None."
+        msg = f"{_NAME} must be a dict of field paths to generator paths or None."
         raise ImproperlyConfigured(msg)
 
     entries: dict[type[models.Field[Any, Any]], type[MigrationGenerator] | None] = {}
-    for field_path, generator_path in {**DEFAULTS, **configured}.items():
+    for field_path, generator_path in configured.items():
         try:
             field_type = import_string(field_path)
         except ImportError as exc:
-            if field_path not in configured:
-                continue
-            msg = f"{SETTING}: cannot import field {field_path!r}: {exc}"
+            msg = f"{_NAME}: cannot import field {field_path!r}: {exc}"
             raise ImproperlyConfigured(msg) from exc
 
         generator = None
@@ -268,7 +274,7 @@ def registry() -> Registry:
             try:
                 generator = import_string(generator_path)
             except ImportError as exc:
-                msg = f"{SETTING}: cannot import generator {generator_path!r} for {field_path!r}: {exc}"
+                msg = f"{_NAME}: cannot import generator {generator_path!r} for {field_path!r}: {exc}"
                 raise ImproperlyConfigured(msg) from exc
 
         entries[field_type] = generator
@@ -698,7 +704,7 @@ def check_generators(app_configs: Sequence[AppConfig] | None = None, **kwargs: A
     try:
         entries = registry()
     except ImproperlyConfigured as exc:
-        return [checks.Error(str(exc), id="pined.django.E004")]
+        return [checks.Error(str(exc), id="pined.autodetector.E002")]
 
     errors: list[checks.CheckMessage] = []
     if entries.entries and not _wrapped():
@@ -706,7 +712,7 @@ def check_generators(app_configs: Sequence[AppConfig] | None = None, **kwargs: A
             checks.Error(
                 "Migration generators are registered, but django's autodetector could not be wrapped.",
                 hint="This version of django lacks `MigrationAutodetector._sort_migrations` or `check_dependency`.",
-                id="pined.django.E005",
+                id="pined.autodetector.E003",
             )
         )
 
@@ -720,9 +726,9 @@ def check_generators(app_configs: Sequence[AppConfig] | None = None, **kwargs: A
     errors.extend(
         checks.Error(
             f"{type(field).__name__} needs a migration generator, and none is registered for it.",
-            hint=f"Add an entry for its type to {SETTING}, or None to go without one.",
+            hint=f"Add an entry for its type to {_NAME}, or None to go without one.",
             obj=field,
-            id="pined.django.E003",
+            id="pined.autodetector.E001",
         )
         for field in fields
         if getattr(field, REQUIRES_GENERATOR, False) and isinstance(entries.lookup(type(field)), _Missing)

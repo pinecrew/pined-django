@@ -13,7 +13,7 @@ from django.core.management import call_command
 from django.db import OperationalError, connection, models
 from django.test.utils import isolate_apps
 
-from pined.django.management.commands.create_admin import Command
+from pined.django.commands.management.commands.create_admin import Command
 
 
 def run(**options: str) -> str:

@@ -10,7 +10,7 @@ from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from pined.django.management.commands.chain import LinkedStoreTrueAction, expand_environment_variables
+from pined.django.commands.management.commands.chain import LinkedStoreTrueAction, expand_environment_variables
 
 
 def run(*arguments: str) -> str:

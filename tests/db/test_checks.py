@@ -4,7 +4,8 @@ The system checks a `PydanticField` runs over its pydantic model.
 An alias passes a field declaration without a word and only comes apart
 later: it puts the stored data and the recorded schema under different
 names. This check is what stands between such a model and a migration that
-discovers it the hard way.
+discovers it the hard way. A project without the autodetector app comes apart
+the same way, only quieter: no migration is written at all.
 """
 
 from typing import Annotated, Any, Literal
@@ -12,9 +13,11 @@ from typing import Annotated, Any, Literal
 import pydantic
 import pytest
 from django.core import checks
+from django.test import modify_settings
 
 from pined.django.db.models import PydanticField
-from pined.django.db.pydantic_field.checks import ALIAS_ERROR, check_model
+from pined.django.db.pydantic_field.checks import ALIAS_ERROR, MISSING_APP_ERROR, check_autodetector_app, check_model
+from tests.testapp.models import Terminal
 
 
 class Plain(pydantic.BaseModel):
@@ -291,3 +294,47 @@ def test_the_field_still_runs_the_checks_it_inherited() -> None:
     field.set_attributes_from_name("metadata_")
 
     assert [error.id for error in field.check()] == ["fields.E001", ALIAS_ERROR]
+
+
+def test_a_project_with_the_field_needs_the_autodetector_app() -> None:
+    """
+    Without the app, `makemigrations` would never hear of a schema change.
+
+    The test app declares more than one `PydanticField`, and the project is
+    told once all the same.
+    """
+
+    with modify_settings(INSTALLED_APPS={"remove": ["pined.django.autodetector"]}):
+        errors = check_autodetector_app()
+
+    assert [error.id for error in errors] == [MISSING_APP_ERROR]
+    assert isinstance(errors[0].obj, PydanticField)
+    assert check_autodetector_app in checks.registry.registry.get_checks()
+
+
+def test_the_field_leaves_the_missing_app_to_the_project_check() -> None:
+    """
+    `PydanticField.check()` alone does not report the app, however many there are.
+    """
+
+    with modify_settings(INSTALLED_APPS={"remove": ["pined.django.autodetector"]}):
+        errors = Terminal._meta.get_field("metadata").check()
+
+    assert MISSING_APP_ERROR not in [error.id for error in errors]
+
+
+def test_a_project_with_the_autodetector_app_is_content() -> None:
+    """
+    The test settings install the app, so there is nothing to report.
+    """
+
+    assert check_autodetector_app() == []
+
+
+def test_apps_without_the_field_need_no_autodetector_app() -> None:
+    """
+    `manage.py check` for apps that declare no `PydanticField` stays quiet.
+    """
+
+    with modify_settings(INSTALLED_APPS={"remove": ["pined.django.autodetector"]}):
+        assert check_autodetector_app([]) == []

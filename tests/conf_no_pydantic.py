@@ -15,5 +15,6 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.auth",
     # Wraps django's migration autodetector — with no generator, here.
-    "pined.django",
+    "pined.django.autodetector",
+    "pined.django.commands",
 ]

@@ -43,10 +43,10 @@ pip install "pined-django[settings]"        # pydantic-settings, dj-database-url
 pip install "pined-django[pydantic-field]"  # pydantic, json-schema-to-pydantic
 ```
 
-Add the app for the management commands and the migration generators:
+Add the apps for the migration generators and the management commands:
 
 ```python
-INSTALLED_APPS = [..., "pined.django"]
+INSTALLED_APPS = [..., "pined.django.autodetector", "pined.django.commands"]
 ```
 
 Works on Python 3.12+ and [Django](https://www.djangoproject.com/) 5.2+.
@@ -72,7 +72,7 @@ class General(mixins.General):
 
 
 class Apps(mixins.Apps):
-    installed_apps: list[str] = [*mixins.Apps.CONTRIB_APPS, "pined.django", "myapp"]
+    installed_apps: list[str] = [*mixins.Apps.CONTRIB_APPS, "myapp"]
     middleware: list[str] = [*mixins.Apps.CONTRIB_MIDDLEWARE]
 
 
@@ -181,7 +181,24 @@ options.email = {"host": "smtp.example.com", "port": 587}   # validated on the w
 options.save()
 ```
 
-Change the model, and `makemigrations` writes the data migration for you:
+The field needs two things in the settings: the `"pined.django.autodetector"`
+app, and the field's migration generator registered for it:
+
+```python
+INSTALLED_APPS = [..., "pined.django.autodetector"]
+
+PINED = {
+    "MIGRATION_GENERATORS": {
+        "pined.django.db.models.PydanticField": "pined.django.db.pydantic_field.migrations.PydanticFieldGenerator",
+    },
+}
+```
+
+Without either, a changed model gets no migration. `manage.py check` reports
+each one missing: the app as `pined.django.E006`, the generator as
+`pined.autodetector.E001`.
+
+Then change the model, and `makemigrations` writes the data migration for you:
 
 ```python
 class EmailSettings(pydantic.BaseModel):
@@ -308,6 +325,11 @@ from pined.django.logging import Logger
 
 logging.setLoggerClass(Logger)
 ```
+
+The line goes after the settings are built and before Django reads them — the
+bottom of the settings module. `django.setup()` configures logging before it
+populates the apps, so a logger class installed any later never reaches the
+loggers Django has already built.
 
 `%(funcName)s` then resolves to `module.Class.method` rather than a bare
 function name, which is the difference between a log line you can grep for and
@@ -704,16 +726,18 @@ succeeds, and `model` becomes the field's default factory. Otherwise the field
 is left without a default, exactly as a bare `JSONField` would be.
 
 `model` is checked at `manage.py check` time: an aliased field anywhere in it
-raises `pined.django.E001`.
+raises `pined.django.E001`. A project with any `PydanticField` and without
+`"pined.django.autodetector"` in `INSTALLED_APPS` gets `pined.django.E006`,
+once for the whole project.
 
 ### `pined.django.db.migrations`
 
 Django's own `makemigrations` notices a Pydantic model changing shape and
-writes `AlterPydantic`, once `"pined.django"` is in `INSTALLED_APPS`. That is
-the default migration generator for `PydanticField` at work — see
-[`pined.django.db.autodetector`](#pineddjangodbautodetector). A field or model
-renamed in the same run keeps its schema history: the operation migrates from
-the schema the rows hold, under the new name.
+writes `AlterPydantic`, once `"pined.django.autodetector"` is in
+`INSTALLED_APPS`. That is the default migration generator for `PydanticField`
+at work — see [`pined.django.autodetector`](#pineddjangoautodetector). A field
+or model renamed in the same run keeps its schema history: the operation
+migrates from the schema the rows hold, under the new name.
 
 Each app's schema versions are kept in one `_pydantic_schemas.json` beside its
 migrations, keyed by hash. It is how an old shape and a new one can both be
@@ -806,12 +830,12 @@ value, not that it holds an empty one, so neither the defaults nor
 there is a decision about data rather than about schema. Write a `RunPython`
 ahead of the operation where that is what you mean.
 
-### `pined.django.db.autodetector`
+### `pined.django.autodetector`
 
 Django's migration autodetector writes operations only for what a field's
 `deconstruct()` says, and has no public way to add operations of one's own. Once
-`"pined.django"` is in `INSTALLED_APPS`, the autodetector also hands every field
-of a registered type to that type's generator. It is Django's own autodetector
+`"pined.django.autodetector"` is in `INSTALLED_APPS`, the autodetector also hands
+every field of a registered type to that type's generator. It is Django's own autodetector
 that does this, wrapped when the app is ready, so `makemigrations`, `migrate`,
 any command or autodetector a third-party app brings, and a test that builds an
 autodetector by hand all see the same operations.
@@ -819,24 +843,30 @@ autodetector by hand all see the same operations.
 Generators are registered per field type, in the settings:
 
 ```python
-PINED_MIGRATION_GENERATORS = {
-    "myapp.fields.EncryptedField": "myapp.migration_generators.EncryptedGenerator",
-    # switch off a generator a field type has by default
-    "pined.django.db.models.PydanticField": None,
+PINED = {
+    "MIGRATION_GENERATORS": {
+        "pined.django.db.models.PydanticField": "pined.django.db.pydantic_field.migrations.PydanticFieldGenerator",
+        "myapp.fields.EncryptedField": "myapp.migration_generators.EncryptedGenerator",
+        # a subclass that goes without its parent's generator
+        "myapp.fields.PlainEncryptedField": None,
+    },
 }
 ```
 
-The setting is merged over the defaults, of which there is one: `PydanticField`
-to the generator that writes `AlterPydantic`. A default whose field type does
-not import — `PydanticField` without the `pydantic-field` extra — is skipped. A
-field type is served by the generator of the closest registered class in its
-MRO, so a subclass of `PydanticField` needs no entry of its own.
+Nothing is registered but what the setting lists. `PydanticField` gets the
+generator that writes `AlterPydantic` from the first entry above, and a project
+using it has to have that entry. A field type is served by the generator of the
+closest registered class in its MRO, so a subclass of `PydanticField` needs no
+entry of its own.
+
+`PINED` holds the settings of every part of pined-django, each under a key of
+its own, so the generators share it with the rest.
 
 A generator subclasses `MigrationGenerator`, and returns the operations to add
 from any of three methods:
 
 ```python
-from pined.django.db.autodetector import FieldContext, MigrationGenerator
+from pined.django.autodetector import FieldContext, MigrationGenerator
 
 
 class EncryptedGenerator(MigrationGenerator):
@@ -871,16 +901,16 @@ writes files. One generator instance serves a whole run.
 
 `manage.py check` reports three things here:
 
-- `pined.django.E003`: a field type sets `requires_migration_generator = True`,
-  and nothing is registered for it. `PydanticField` does; an entry of `None` is
-  an answer too.
-- `pined.django.E004`: an entry of the setting does not import.
-- `pined.django.E005`: generators are registered, but this version of Django no
-  longer has one of the private methods the wraps go on.
+- `pined.autodetector.E001`: a field type sets
+  `requires_migration_generator = True`, and nothing is registered for it.
+  `PydanticField` does; an entry of `None` is an answer too.
+- `pined.autodetector.E002`: an entry of the setting does not import.
+- `pined.autodetector.E003`: generators are registered, but this version of
+  Django no longer has one of the private methods the wraps go on.
 
 ### Management commands
 
-Available once `"pined.django"` is in `INSTALLED_APPS`.
+Available once `"pined.django.commands"` is in `INSTALLED_APPS`.
 
 #### `chain`
 

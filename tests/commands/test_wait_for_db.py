@@ -12,7 +12,7 @@ from django.core.management.base import CommandError
 from django.db import OperationalError, connections
 from django.test import override_settings
 
-from pined.django.management.commands.wait_for_db import Command
+from pined.django.commands.management.commands.wait_for_db import Command
 
 
 class BrokenCache(LocMemCache):

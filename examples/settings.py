@@ -8,10 +8,8 @@ Everything the mixins declare and nobody overrides stays unset, so django
 keeps its own default for it.
 """
 
-import logging
 import pathlib
 
-from pined.django.logging import Logger
 from pined.django.settings import components, configure, mixins
 from pined.django.settings.admin import change_admin_site
 from pined.django.settings.contrib.debug_toolbar import DebugToolbar, DebugToolbarSettings, get_debug
@@ -35,7 +33,7 @@ class Apps(mixins.Apps):
     Django's own apps and middleware, plus this project's.
     """
 
-    installed_apps: list[str] = [*mixins.Apps.CONTRIB_APPS, "pined.django"]
+    installed_apps: list[str] = [*mixins.Apps.CONTRIB_APPS]
     middleware: list[str] = [*mixins.Apps.CONTRIB_MIDDLEWARE]
 
 
@@ -108,8 +106,4 @@ class ThirdParty(DebugToolbarSettings, RestFrameworkSettings):
 # languages to django while keeping them open to the environment.
 configure(General, Apps, Database, Auth, Templates, Static, mixins.I18n, Logging, ThirdParty, env_prefix="EXAMPLE_")
 
-# Both belong here, after the settings exist and before django reads them:
-# `django.setup()` calls `configure_logging()` and then populates the apps, so
-# a logger class installed later would not reach the loggers django builds.
-logging.setLoggerClass(Logger)
 change_admin_site({"auth": ("User", "Group")})

@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import override
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+
 from pined.django.utils import uptime
 
 

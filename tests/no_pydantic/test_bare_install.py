@@ -16,7 +16,7 @@ from importlib.util import find_spec
 import pytest
 from django.core.management import call_command, get_commands
 
-from pined.django.db import autodetector
+from pined.django.autodetector import generators
 
 pytestmark = pytest.mark.skipif(find_spec("pydantic") is not None, reason="pydantic is installed")
 
@@ -24,19 +24,18 @@ pytestmark = pytest.mark.skipif(find_spec("pydantic") is not None, reason="pydan
 @pytest.mark.parametrize("name", ["makemigrations", "migrate"])
 def test_the_command_is_djangos_own(name: str) -> None:
     """
-    `"pined.django"` in `INSTALLED_APPS` provides no command of that name.
+    `"pined.django.autodetector"` in `INSTALLED_APPS` provides no command of that name.
     """
 
     assert get_commands()[name] == "django.core"
 
 
-def test_the_default_generator_stays_out() -> None:
+def test_an_unset_setting_gives_an_empty_registry() -> None:
     """
-    `PydanticField` does not import, so its default entry is skipped rather
-    than reported.
+    Nothing is registered unless `PINED["MIGRATION_GENERATORS"]` says so.
     """
 
-    assert autodetector.registry().entries == {}
+    assert generators.registry().entries == {}
 
 
 def test_the_app_still_checks_out() -> None:

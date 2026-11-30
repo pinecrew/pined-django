@@ -1,11 +1,16 @@
 """
-System checks for the Pydantic model behind a `PydanticField`.
+System checks for a `PydanticField` and the Pydantic model behind it.
 
 Not every Pydantic model survives the round trip a `PydanticField` puts it
 through: values are dumped by field name, while migrations rebuild historical
 versions of the model from its JSON schema. An alias puts the two under
 different names, so it is reported as a Django system check instead of
 blowing up much later, in the middle of a migration.
+
+The same goes for a project that lacks the autodetector app: its schema
+changes would never reach a migration, and nothing else would say so. That
+one is about the project rather than a field, so it is a check of its own,
+registered on import, and reported once however many fields there are.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ from __future__ import annotations
 import collections
 from typing import TYPE_CHECKING, Any, TypeAliasType, get_args, get_origin
 
+from django.apps import apps
 from django.core import checks
 
 try:
@@ -22,11 +28,18 @@ except ImportError as exc:
     raise ImportError(msg) from exc
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
+    from django.apps import AppConfig
     from django.db.models import Field
 
 ALIAS_ERROR = "pined.django.E001"
+# Not E003: until 0.3 that id meant a field type lacking its migration
+# generator, now `pined.autodetector.E001`, and a project silencing the old
+# meaning must not silence this one with it.
+MISSING_APP_ERROR = "pined.django.E006"
+
+AUTODETECTOR_APP = "pined.django.autodetector"
 
 
 def iter_nested_models(
@@ -143,4 +156,60 @@ def check_model(model: type[pydantic.BaseModel], obj: Field[Any, Any] | None = N
             id=ALIAS_ERROR,
         )
         for owner, field_name in iter_aliased_fields(model)
+    ]
+
+
+def iter_pydantic_fields(app_configs: Sequence[AppConfig] | None = None) -> Iterator[Field[Any, Any]]:
+    """
+    Yield every `PydanticField` declared on the models of `app_configs`.
+
+    Args:
+        app_configs: The apps to look in, as `manage.py check` passes them;
+            `None` stands for every installed app.
+
+    Yields:
+        The fields, model by model.
+    """
+    from .field import PydanticField
+
+    configs = apps.get_app_configs() if app_configs is None else app_configs
+    for config in configs:
+        for model in config.get_models():
+            for field in model._meta.local_fields:
+                if isinstance(field, PydanticField):
+                    yield field
+
+
+@checks.register(checks.Tags.models)
+def check_autodetector_app(app_configs: Sequence[AppConfig] | None = None, **kwargs: Any) -> list[checks.Error]:
+    """
+    Report a project that has `PydanticField` but not the autodetector app.
+
+    Args:
+        app_configs: The apps `manage.py check` was asked about, or `None`
+            for all of them.
+        **kwargs: What else the check framework passes, unused.
+
+    Returns:
+        A single error, pointing at the first `PydanticField` found, if the
+        app is missing from `INSTALLED_APPS`; an empty list otherwise.
+    """
+
+    if apps.is_installed(AUTODETECTOR_APP):
+        return []
+
+    field = next(iter_pydantic_fields(app_configs), None)
+    if field is None:
+        return []
+
+    return [
+        checks.Error(
+            f"PydanticField needs the '{AUTODETECTOR_APP}' app.",
+            hint=(
+                f"Add '{AUTODETECTOR_APP}' to INSTALLED_APPS. Without it, makemigrations writes no AlterPydantic "
+                "when the Pydantic model changes, so stored data is never migrated to the new schema."
+            ),
+            obj=field,
+            id=MISSING_APP_ERROR,
+        )
     ]

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, override
 
 from django.core.exceptions import ValidationError
 from django.db import models
+
 from pined.django.serializers.json import JSONEncoder
 
 try:
@@ -89,7 +90,9 @@ class PydanticField[T: pydantic.BaseModel](models.JSONField):
         Run `JSONField`'s own checks, then those for `inner_model`.
 
         Reports aliases in the Pydantic model: they pass a field declaration
-        just fine and only fall apart later, at migration time.
+        just fine and only fall apart later, at migration time. A missing
+        autodetector app is the project's concern, not the field's, and
+        `checks.check_autodetector_app` reports it once.
         """
 
         return [*super().check(**kwargs), *check_model(self.inner_model, self)]

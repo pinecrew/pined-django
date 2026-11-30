@@ -1,8 +1,9 @@
 """
 `PydanticFieldGenerator` — the part that notices a schema changed.
 
-Django's own `MigrationAutodetector` is what runs: the `pined.django` app
-wraps it with the registered generators when it is ready.
+Django's own `MigrationAutodetector` is what runs: the
+`pined.django.autodetector` app wraps it with the registered generators when
+it is ready.
 
 Everything here runs on hand-built states with a dry-run questioner, so no
 database is touched and no schema file is written.
@@ -19,7 +20,7 @@ from django.db.migrations.graph import MigrationGraph
 from django.db.migrations.questioner import NonInteractiveMigrationQuestioner
 from django.db.migrations.state import ModelState, ProjectState
 
-from pined.django.db.autodetector import FieldContext
+from pined.django.autodetector import FieldContext
 from pined.django.db.migrations import AlterPydantic
 from pined.django.db.models import PydanticField
 from pined.django.db.pydantic_field.migrations import PydanticFieldGenerator

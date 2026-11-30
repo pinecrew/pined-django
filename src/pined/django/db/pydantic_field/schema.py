@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.db.migrations import Migration
 from django.db.migrations.writer import MigrationWriter
+
 from pined.django.serializers.json import JSONEncoder
 
 from .builder import RecursiveModelBuilder
