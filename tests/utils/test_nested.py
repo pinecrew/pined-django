@@ -1,5 +1,5 @@
 """
-`Wrap` — one path over dicts, sequences and objects.
+`Dig` — one path over dicts, sequences and objects.
 """
 
 import copy
@@ -10,7 +10,7 @@ from typing import Any, NamedTuple
 
 import pytest
 
-from pined.django.utils.nested import Wrap
+from pined.django.utils.nested import Dig
 
 
 @dataclasses.dataclass
@@ -69,7 +69,7 @@ def test_what_a_path_reaches(obj: Any, path: tuple[Any, ...], expected: Any) -> 
     Each kind of step, and the ones that give out.
     """
 
-    assert Wrap(obj).get(*path).unwrap() == expected
+    assert Dig(obj).into(*path).out() == expected
 
 
 def test_attribute_and_item_access_take_the_same_steps() -> None:
@@ -77,9 +77,9 @@ def test_attribute_and_item_access_take_the_same_steps() -> None:
     The written path and the built one end in the same place.
     """
 
-    assert Wrap(PAYLOAD).data.items[1].name.unwrap() == "second"
-    assert Wrap(PAYLOAD)["data"]["items"]["1"]["name"].unwrap() == "second"
-    assert Wrap(PAYLOAD).data.node.name.unwrap() == "leaf"
+    assert Dig(PAYLOAD).data.items[1].name.out() == "second"
+    assert Dig(PAYLOAD)["data"]["items"]["1"]["name"].out() == "second"
+    assert Dig(PAYLOAD).data.node.name.out() == "leaf"
 
 
 @pytest.mark.parametrize(
@@ -101,7 +101,7 @@ def test_default_comes_back_wherever_it_gives_out(obj: Any, path: tuple[Any, ...
 
     sentinel = object()
 
-    assert Wrap(obj).get(*path).unwrap(sentinel) is sentinel
+    assert Dig(obj).into(*path).out(sentinel) is sentinel
 
 
 def test_a_none_that_is_there_is_not_the_default() -> None:
@@ -109,7 +109,7 @@ def test_a_none_that_is_there_is_not_the_default() -> None:
     Only a step that gave out falls back to `default`.
     """
 
-    assert Wrap({"a": None}).a.unwrap("default") is None
+    assert Dig({"a": None}).a.out("default") is None
 
 
 def test_an_empty_path_is_the_object_itself() -> None:
@@ -117,18 +117,18 @@ def test_an_empty_path_is_the_object_itself() -> None:
     Nothing to walk, nothing to give out.
     """
 
-    assert Wrap(PAYLOAD).get().unwrap() is PAYLOAD
-    assert Wrap(None).unwrap("unused") is None
+    assert Dig(PAYLOAD).into().out() is PAYLOAD
+    assert Dig(None).out("unused") is None
 
 
 def test_names_wrap_carries_are_reached_by_item() -> None:
     """
-    A key named like a method of `Wrap` needs the item form.
+    A key named like a method of `Dig` needs the item form.
     """
 
-    payload = {"get": 1, "map": 2, "unwrap": 3, "__init__": 4}
+    payload = {"into": 1, "map": 2, "out": 3, "__init__": 4}
 
-    assert [Wrap(payload)[key].unwrap() for key in payload] == [1, 2, 3, 4]
+    assert [Dig(payload)[key].out() for key in payload] == [1, 2, 3, 4]
 
 
 def test_a_single_underscore_is_a_step_and_a_dunder_is_not() -> None:
@@ -136,9 +136,9 @@ def test_a_single_underscore_is_a_step_and_a_dunder_is_not() -> None:
     `_id` is a payload's; `__deepcopy__` is a question `copy` asks.
     """
 
-    assert Wrap({"_id": 1})._id.unwrap() == 1
+    assert Dig({"_id": 1})._id.out() == 1
     with pytest.raises(AttributeError):
-        Wrap({"__deepcopy__": 1}).__deepcopy__  # noqa: B018
+        Dig({"__deepcopy__": 1}).__deepcopy__  # noqa: B018
 
 
 def test_map_transforms_the_value() -> None:
@@ -146,9 +146,9 @@ def test_map_transforms_the_value() -> None:
     The path carries on from what the call returns.
     """
 
-    assert Wrap(PAYLOAD).data.tags.map(", ".join).unwrap() == "a, b"
-    assert Wrap(Node()).name.map(str.upper).unwrap() == "LEAF"
-    assert Wrap({"a": [1, 2, 3]}).a.map(lambda xs: [x * 2 for x in xs])[1].unwrap() == 4
+    assert Dig(PAYLOAD).data.tags.map(", ".join).out() == "a, b"
+    assert Dig(Node()).name.map(str.upper).out() == "LEAF"
+    assert Dig({"a": [1, 2, 3]}).a.map(lambda xs: [x * 2 for x in xs])[1].out() == 4
 
 
 def test_map_that_raises_gives_out(caplog: pytest.LogCaptureFixture) -> None:
@@ -158,12 +158,12 @@ def test_map_that_raises_gives_out(caplog: pytest.LogCaptureFixture) -> None:
     The exception is logged, with its traceback, but without the value.
     """
 
-    with caplog.at_level(logging.WARNING, logger="pined.django.wrap"):
-        assert Wrap({"a": "secret"}).a.map(int).unwrap("default") == "default"
-        assert Wrap({"a": "x"}).a.map(int).real.unwrap("default") == "default"
+    with caplog.at_level(logging.WARNING, logger="pined.django.dig"):
+        assert Dig({"a": "secret"}).a.map(int).out("default") == "default"
+        assert Dig({"a": "x"}).a.map(int).real.out("default") == "default"
 
     first = caplog.records[0]
-    assert first.name == "pined.django.wrap"
+    assert first.name == "pined.django.dig"
     assert first.exc_info is not None
     assert isinstance(first.exc_info[1], ValueError)
     assert "secret" not in first.getMessage()
@@ -176,7 +176,7 @@ def test_map_is_skipped_once_the_path_gave_out() -> None:
 
     calls = []
 
-    assert Wrap({}).missing.map(calls.append).unwrap("default") == "default"
+    assert Dig({}).missing.map(calls.append).out("default") == "default"
     assert calls == []
 
 
@@ -184,19 +184,19 @@ def test_map_is_skipped_once_the_path_gave_out() -> None:
     "use",
     [
         pytest.param(list, id="iter"),
-        pytest.param(lambda wrap: "a" in wrap, id="contains"),
+        pytest.param(lambda dig: "a" in dig, id="contains"),
     ],
 )
 def test_a_wrap_is_not_iterable(use: Any) -> None:
     """
     Iteration and `in` are refused.
 
-    An empty `Wrap` never raises `IndexError`, so iterating one by index
+    An empty `Dig` never raises `IndexError`, so iterating one by index
     would never end.
     """
 
     with pytest.raises(TypeError):
-        use(Wrap({}).missing)
+        use(Dig({}).missing)
 
 
 def test_copy_and_pickle_see_a_plain_object() -> None:
@@ -204,10 +204,10 @@ def test_copy_and_pickle_see_a_plain_object() -> None:
     Their dunder lookups are not taken for path steps.
     """
 
-    wrap = Wrap({"a": [1]})
+    dig = Dig({"a": [1]})
 
-    assert copy.deepcopy(wrap).a[0].unwrap() == 1
-    assert pickle.loads(pickle.dumps(wrap)).a[0].unwrap() == 1
+    assert copy.deepcopy(dig).a[0].out() == 1
+    assert pickle.loads(pickle.dumps(dig)).a[0].out() == 1
 
 
 def test_repr_tells_a_value_from_a_missing_one() -> None:
@@ -215,5 +215,5 @@ def test_repr_tells_a_value_from_a_missing_one() -> None:
     For whoever prints one while debugging.
     """
 
-    assert repr(Wrap([1])) == "Wrap([1])"
-    assert repr(Wrap({}).missing) == "Wrap(<missing>)"
+    assert repr(Dig([1])) == "Dig([1])"
+    assert repr(Dig({}).missing) == "Dig(<missing>)"

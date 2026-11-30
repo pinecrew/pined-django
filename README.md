@@ -346,16 +346,16 @@ class BookAdmin(admin.ModelAdmin):
 
 ### Utilities
 
-`Wrap` digs a value out of a payload whose shape you don't control — or one you
+`Dig` takes a value out of a payload whose shape you don't control — or one you
 would rather not wrap in `if...else` and `try...except` to reach. A path is
 plain attribute and item access, walking dicts by key, sequences by index and
 objects by attribute, in any combination. Think of it as a *Maybe* chain: once a
-step doesn't resolve, the rest are skipped and `unwrap` hands back the default:
+step doesn't resolve, the rest are skipped and `out` hands back the default:
 
 ```python
-Wrap(payload).data.items[0].name.unwrap("")
-Wrap(payload).data.tags.map(", ".join).unwrap()
-Wrap(payload).get(*"data.items.0.name".split(".")).unwrap()
+Dig(payload).data.items[0].name.out("")
+Dig(payload).data.tags.map(", ".join).out()
+Dig(payload).into(*"data.items.0.name".split(".")).out()
 ```
 
 `JSONEncoder` is Django's own with two habits fixed: Pydantic models serialize
@@ -1055,24 +1055,24 @@ never mentioned it. This one does not answer to the keyword at all — escaping 
 ### `pined.django.utils.nested`
 
 ```python
-Wrap(value)
+Dig(value)
 ```
 
 A path into `value`. `.name` and `["name"]` both take one step: a dict by key, a
 sequence by index (also written as a string, `"0"`), anything else by attribute.
-Strings and bytes are never indexed. Every step returns a new `Wrap`.
+Strings and bytes are never indexed. Every step returns a new `Dig`.
 
-- `.get(*path)` takes the steps of a built path in turn. It has no default: a
+- `.into(*path)` takes the steps of a built path in turn. It has no default: a
   second argument is a second step.
 - `.map(func)` applies `func` to the value reached so far. A call that raises
   counts as a step that doesn't resolve, and the exception is logged as a
-  warning to `pined.django.wrap`.
-- `.unwrap(default=None)` ends the path: the value, or `default` if a step
+  warning to `pined.django.dig`.
+- `.out(default=None)` ends the path: the value, or `default` if a step
   didn't resolve. A `None` that is really there is returned as `None`.
 
-A key named like a method of `Wrap` (`get`, `map`, `unwrap`), or a dunder, is
-reached by item: `Wrap(payload)["map"]`. A `Wrap` cannot be iterated or tested
-with `in`; unwrap it first.
+A key named like a method of `Dig` (`into`, `map`, `out`), or a dunder, is
+reached by item: `Dig(payload)["map"]`. A `Dig` cannot be iterated or tested
+with `in`; dig it out first.
 
 ## License
 

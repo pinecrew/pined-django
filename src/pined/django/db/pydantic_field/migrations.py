@@ -16,7 +16,7 @@ from django.db.migrations.operations.base import Operation, OperationCategory
 from django.db.migrations.questioner import InteractiveMigrationQuestioner
 from pined.django.db.autodetector import FieldContext, MigrationGenerator
 from pined.django.serializers.json import JSONEncoder
-from pined.django.utils.nested import Wrap
+from pined.django.utils.nested import Dig
 
 from .field import PydanticField
 from .schema import SchemaManager
@@ -622,14 +622,14 @@ def unnest(f: tuple[str, Any], data: Any, model: type[models.Model]) -> Any:
 
     getter, default = f
     field_name, *path = getter.split(".")
-    field_value = Wrap(data)[field_name].unwrap()
+    field_value = Dig(data)[field_name].out()
 
     # I give my special thanks to SQLite for this
     with contextlib.suppress(Exception):
         field = model._meta.get_field(field_name)
         if isinstance(field, models.JSONField) and isinstance(field_value, str):
             field_value = json.loads(field_value)
-    return Wrap(field_value).get(*path).unwrap(default)
+    return Dig(field_value).into(*path).out(default)
 
 
 def _bulk_update(conn: BaseDatabaseWrapper, context: UpdateContext) -> None:
