@@ -1,0 +1,4 @@
+
+#: app/views.py:12
+msgid "Hello"
+msgstr "Привет"
