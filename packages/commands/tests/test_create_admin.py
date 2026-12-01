@@ -129,7 +129,8 @@ def test_username_names_the_username_field_whatever_it_is(
     A start-up script outlives a move from a username to an email model.
     """
 
-    options = parse(email_user[0], flag, "a@b.c", "-p", "x")
+    without_username, _ = email_user
+    options = parse(without_username, flag, "a@b.c", "-p", "x")
 
     assert options.email == "a@b.c"
     assert not hasattr(options, "username")
@@ -142,6 +143,7 @@ def test_a_username_field_of_its_own_keeps_its_flag(
     Where `username` is a required field, the alias steps aside.
     """
 
-    options = parse(email_user[1], "-e", "a@b.c", "-u", "root", "-p", "x")
+    _, with_username = email_user
+    options = parse(with_username, "-e", "a@b.c", "-u", "root", "-p", "x")
 
     assert (options.email, options.username) == ("a@b.c", "root")
