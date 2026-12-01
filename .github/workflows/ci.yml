@@ -123,6 +123,11 @@ jobs:
       - name: pydantic is really absent
         if: "!matrix.package.pydantic"
         run: uv run --no-sync python -c "import importlib.util,sys; sys.exit(importlib.util.find_spec('pydantic') is not None)"
+      # The commands package calls gettext's tools, and its tests fail rather
+      # than skip without them.
+      - name: Install gettext
+        if: matrix.package.name == 'commands'
+        run: sudo apt-get update && sudo apt-get install -y gettext
       # utils' first run is the one without pydantic, where the branch that
       # serializes a model cannot run: its `fail_under` is for the union of
       # both runs, which the second one reports.
@@ -191,6 +196,9 @@ jobs:
           --group ${{ join(matrix.package.groups, ' --group ') }}
       - name: The versions under test
         run: uv pip list
+      - name: Install gettext
+        if: matrix.package.name == 'commands'
+        run: sudo apt-get update && sudo apt-get install -y gettext
       - name: Tests
         working-directory: ${{ matrix.package.directory }}
         run: uv run --no-sync pytest
@@ -233,6 +241,9 @@ jobs:
             ${{ matrix.package.tests && format('--group {0}', join(matrix.package.groups, ' --group ')) || '' }}
       - name: The versions under test
         run: uv pip list
+      - name: Install gettext
+        if: matrix.package.name == 'commands'
+        run: sudo apt-get update && sudo apt-get install -y gettext
       # The package's `src` is not on the path: `pythonpath` adds the package
       # directory, for `tests`, and the code comes from site-packages.
       - name: Tests against the wheels

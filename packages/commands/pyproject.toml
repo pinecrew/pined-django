@@ -1,7 +1,7 @@
 [project]
 name = "pined-django-commands"
 dynamic = ["version"]
-description = "Management commands for the start-up sequence of a Django project: chain, create_admin, uptime"
+description = "Management commands for a Django project: start-up sequence (chain, create_admin, uptime, wait_for_db) and translations (makemessages, translate_check)"
 readme = "README.md"
 authors = [
     { name = "citrux", email = "369565@gmail.com" },
@@ -16,6 +16,9 @@ keywords = [
     "deployment",
     "superuser",
     "uptime",
+    "i18n",
+    "gettext",
+    "makemessages",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

@@ -99,6 +99,11 @@ The local environment has pydantic in it — settings and pydantic-field both
 bring it — so the packages that must work without it are only ever tested
 without it in CI. See [the CI matrix](#the-ci-matrix).
 
+The `makemessages` tests of `commands` need gettext — `xgettext`, `msgmerge`
+and `msgattrib` on the `PATH`, from the `gettext` package of any system — and
+fail without it rather than skip: a skip would hide exactly what the package
+promises to do with those tools. CI installs it for them.
+
 ## Releasing
 
 Each package is released on its own, by a tag of its own:

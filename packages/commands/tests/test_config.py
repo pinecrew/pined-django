@@ -3,6 +3,7 @@
 """
 
 import pathlib
+import re
 import textwrap
 
 import pytest
@@ -225,3 +226,20 @@ def test_a_file_that_is_not_toml(tmp_path: pathlib.Path, text: bytes) -> None:
         load_config(tmp_path / "web")
 
     assert str(caught.value).startswith(f"{tmp_path.resolve() / 'web' / 'pyproject.toml'}: not valid TOML: ")
+
+
+def test_the_readme_documents_every_key_there_is() -> None:
+    """
+    The README's table of keys is the table `config` reads, no more, no less.
+
+    A row's key is its first code span: `domains.<domain>.roots` stands for
+    `domains` and for `roots` inside it, `fail-on.<locale>` for `fail-on`.
+    """
+
+    readme = (pathlib.Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    sections = re.split(r"^#{2,4} ", readme, flags=re.MULTILINE)
+    section = next(each for each in sections if each.startswith("`[tool.pined-django.makemessages]`\n"))
+    documented = {row[1] for row in re.finditer(r"^\| `([^`]+)`", section, flags=re.MULTILINE)}
+
+    assert {key.split(".", 1)[0] for key in documented} == set(MakemessagesConfig.keys())
+    assert {key.rsplit(".", 1)[1] for key in documented if key.startswith("domains.")} == set(DomainConfig.keys())
