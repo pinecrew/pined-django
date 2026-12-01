@@ -73,7 +73,7 @@ ignore-variadic-names = true
 "packages/pydantic-field/tests/testapp/migrations/*" = ["N999"]  # 0001_initial is not a valid module name
 
 [tool.ruff.lint.flake8-type-checking]
-runtime-evaluated-base-classes = ["pydantic.BaseModel",]
+runtime-evaluated-base-classes = ["pydantic.BaseModel", "pined.django.settings.utils.DjangoModel"]
 
 
 # Reports, and changes nothing. `fix` is the other half, and the two are kept

@@ -4,15 +4,18 @@ django-debug-toolbar.
 Field names follow `debug_toolbar.settings.CONFIG_DEFAULTS`.
 """
 
+from __future__ import annotations
+
 import contextlib
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from django.conf import settings
-from django.http import HttpRequest
 from pydantic import BaseModel
 
 from pined.django.settings.utils import UNSET, DjangoModel, DropUnset, Unset
+
+if TYPE_CHECKING:
+    from django.http import HttpRequest
 
 DEBUG_PARAM = "debug"
 """Name the `DEBUG_PARAM` setting falls back to."""
@@ -38,6 +41,7 @@ def get_debug(request: HttpRequest) -> bool:
     Returns:
         Whether to render the toolbar.
     """
+    from django.conf import settings
 
     if settings.DEBUG:
         return True
