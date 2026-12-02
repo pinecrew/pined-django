@@ -94,6 +94,11 @@ jobs:
             dist/*.whl "${siblings[@]}" "${groups[@]}"
       - name: The versions under test
         run: uv pip list
+      # As in `ci.yml`: the commands package calls gettext's tools, and its
+      # tests fail rather than skip without them.
+      - name: Install gettext
+        if: needs.tag.outputs.name == 'commands' && needs.tag.outputs.tests == 'true'
+        run: sudo apt-get update && sudo apt-get install -y gettext
       # From the package's directory, `pythonpath` adds it for `tests`; the
       # code itself comes from site-packages, so it is the wheel under test.
       - name: Tests against what PyPI serves
