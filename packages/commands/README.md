@@ -339,7 +339,8 @@ gettext, so CI can check the catalogs in a job that never sets Django up.
 
 | Finding | What it is | `--fix` |
 | --- | --- | --- |
-| clutter | A header named in `clutter`. | Removes it; the rest stays byte for byte. |
+| unreadable | Not UTF-8, a byte order mark, or not a catalog at all. Django takes `.po` files only in UTF-8 and without the mark. The other catalogs are still checked. | |
+| clutter | A header named in `clutter`. | Removes it; the rest stays byte for byte. A header it cannot take out (one of several written on a single line) stays, with a warning, and still fails the check. |
 | header | No header entry, or one without `charset=`: gettext then reads the catalog as ASCII. This `makemessages` makes none such; one left from elsewhere is mended by hand. | |
 | `untranslated` | A message with every form empty. | |
 | `partial-plural` | A plural message with some of its forms empty or missing. gettext counts it as translated, and a user sees "5 orders" in English. | |
@@ -354,6 +355,7 @@ A line for every catalog with a finding, and nothing for the rest:
 ```
 locale/ru_RU/LC_MESSAGES/django.po: clutter (POT-Creation-Date), untranslated: 2, fuzzy: 1
 mst/audit/locale/ru_RU/LC_MESSAGES/django.po: header broken
+vendor/locale/fr/LC_MESSAGES/django.po: unreadable (not UTF-8 at byte 87)
 ```
 
 `-v` (`-v 2` for the command) also prints where every message behind the
@@ -367,8 +369,8 @@ among them, so that a typo does not pass for a clean tree.
 
 #### `fail-on`
 
-Clutter fails the check until `--fix` removes it, and a broken header until a
-person mends it. The three findings for a translator fail it as `fail-on`
+Clutter fails the check until `--fix` removes it, and an unreadable catalog
+or a broken header until a person mends it. The three findings for a translator fail it as `fail-on`
 says:
 
 - `"*"` is for every locale without a key of its own; without `"*"` all three

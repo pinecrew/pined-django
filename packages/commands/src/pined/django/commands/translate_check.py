@@ -6,6 +6,7 @@ settings module; the `translate_check` command is a thin layer over it.
 """
 
 import argparse
+import codecs
 import re
 import sys
 from collections.abc import Iterable, Sequence
@@ -57,6 +58,8 @@ class Report:
             mends it, as `makemessages` no longer makes one.
         findings: Line numbers of the entries behind each finding for a
             translator.
+        unreadable: Why the catalog could not be read, `None` when it was;
+            an unreadable catalog has no other findings.
     """
 
     path: Path
@@ -64,6 +67,7 @@ class Report:
     clutter: list[str]
     header_broken: bool
     findings: dict[FailOnKind, list[int]]
+    unreadable: str | None = None
 
     def failed(self, config: MakemessagesConfig, *, fixed: bool) -> bool:
         """
@@ -71,16 +75,44 @@ class Report:
 
         Args:
             config: Holds `fail-on`.
-            fixed: `--fix` dropped the clutter.
+            fixed: `--fix` dropped the clutter, as a fresh read of the
+                catalog confirms.
 
         Returns:
-            `True` for clutter left in place, a broken header, or a finding
-            `fail-on` names for the locale.
+            `True` for an unreadable catalog, clutter left in place, a broken
+            header, or a finding `fail-on` names for the locale.
         """
 
-        if (self.clutter and not fixed) or self.header_broken:
+        if self.unreadable or (self.clutter and not fixed) or self.header_broken:
             return True
         return any(self.findings[kind] for kind in config.fail_on_for(self.locale))
+
+
+def read(path: Path) -> polib.POFile | str:
+    """
+    Parse a catalog, if Django would take it.
+
+    Django takes `.po` files only in UTF-8 and without a byte order mark;
+    `polib`, told the encoding, would choke on the first and keep the second.
+
+    Args:
+        path: The catalog.
+
+    Returns:
+        The catalog, or why it could not be read.
+    """
+
+    data = path.read_bytes()
+    if data.startswith(codecs.BOM_UTF8):
+        return "starts with a byte order mark"
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        return f"not UTF-8 at byte {error.start}"
+    try:
+        return polib.pofile(str(path), encoding="utf-8")
+    except OSError as error:
+        return str(error)
 
 
 def check_file(path: Path, clutter: Sequence[str]) -> Report:
@@ -94,6 +126,10 @@ def check_file(path: Path, clutter: Sequence[str]) -> Report:
     highest index the message has. A fuzzy message is only fuzzy:
     `compilemessages` leaves it out whatever its forms.
 
+    A catalog Django would not take, one not in UTF-8 or with a byte order
+    mark, is reported unreadable rather than read, and so is one `polib`
+    cannot parse: one bad file must not hide the report on the others.
+
     Args:
         path: The catalog.
         clutter: Names of the noisy headers.
@@ -102,9 +138,12 @@ def check_file(path: Path, clutter: Sequence[str]) -> Report:
         The findings.
     """
 
-    catalog = polib.pofile(str(path), encoding="utf-8")
-    nplurals = int(match[1]) if (match := NPLURALS.search(catalog.metadata.get("Plural-Forms", ""))) else None
+    locale = path.parent.parent.name if path.parent.name == "LC_MESSAGES" else None
     findings: dict[FailOnKind, list[int]] = {kind: [] for kind in FailOnKind}
+    catalog = read(path)
+    if isinstance(catalog, str):
+        return Report(path, locale, clutter=[], header_broken=False, findings=findings, unreadable=catalog)
+    nplurals = int(match[1]) if (match := NPLURALS.search(catalog.metadata.get("Plural-Forms", ""))) else None
     for entry in catalog:
         if entry.obsolete:
             continue
@@ -124,7 +163,7 @@ def check_file(path: Path, clutter: Sequence[str]) -> Report:
         findings[kind].append(entry.linenum or 1)
     return Report(
         path=path,
-        locale=path.parent.parent.name if path.parent.name == "LC_MESSAGES" else None,
+        locale=locale,
         clutter=[name for name in clutter if name in catalog.metadata],
         header_broken="charset=" not in catalog.metadata.get("Content-Type", ""),
         findings=findings,
@@ -166,7 +205,8 @@ def describe(report: Report, *, verbose: bool) -> str:
         findings.
     """
 
-    parts = [f"clutter ({', '.join(report.clutter)})"] if report.clutter else []
+    parts = [f"unreadable ({report.unreadable})"] if report.unreadable else []
+    parts += [f"clutter ({', '.join(report.clutter)})"] if report.clutter else []
     parts += ["header broken"] if report.header_broken else []
     parts += [f"{kind}: {len(lines)}" for kind, lines in report.findings.items() if lines]
     if not parts:
@@ -211,11 +251,18 @@ def run(roots: Sequence[Path], *, fix: bool, verbose: bool, stdout: Stream, stde
     locales = set()
     for path in find_catalogs(roots):
         report = check_file(path, config.get_clutter())
+        fixed = False
         if fix and report.clutter:
             rewrite(path, lambda text: clean(text, config.get_clutter()))
+            # Trust, but verify: polib finds the clutter, our own parser
+            # drops it, and where the two disagree the clutter stays.
+            left = check_file(path, config.get_clutter()).clutter
+            fixed = not left
+            if left:
+                stderr.write(f"{path}: --fix left the clutter in place ({', '.join(left)})\n")
         if lines := describe(report, verbose=verbose):
             stdout.write(lines)
-        failed = report.failed(config, fixed=fix) or failed
+        failed = report.failed(config, fixed=fixed) or failed
         locales.add(report.locale)
 
     for locale in config.fail_on:
