@@ -22,7 +22,7 @@ still give you a headache?
 - **Commands for start-up and translations.** Chain commands, wait for the
   database, create the superuser, measure uptime that outlives a worker;
   configure `makemessages` from `pyproject.toml` and check the catalogs with
-  `translate_check`.
+  `pined-translate-check`.
 - **The small things.** Logger names worth grepping, control over related-field
   widgets, a JSON encoder that keeps non-ASCII readable.
 
@@ -36,7 +36,7 @@ own dependencies, under the same `pined.django` namespace.
 | [pined-django-settings](packages/settings) | Settings as typed models, composed per concern and read from the environment; `change_admin_site` to order the admin index | [![PyPI](https://img.shields.io/pypi/v/pined-django-settings.svg)](https://pypi.org/project/pined-django-settings/) |
 | [pined-django-pydantic-field](packages/pydantic-field) | `PydanticField`, a `JSONField` of validated Pydantic models, and `AlterPydantic`, the data migration it writes when the model changes shape | [![PyPI](https://img.shields.io/pypi/v/pined-django-pydantic-field.svg)](https://pypi.org/project/pined-django-pydantic-field/) |
 | [pined-django-autodetector](packages/autodetector) | Migration generators per field type, run by Django's own `makemigrations` | [![PyPI](https://img.shields.io/pypi/v/pined-django-autodetector.svg)](https://pypi.org/project/pined-django-autodetector/) |
-| [pined-django-commands](packages/commands) | `chain`, `wait_for_db`, `create_admin` and `uptime` for the start-up sequence; `makemessages` configured from `pyproject.toml`, and `translate_check` with its `pined-translate-check` script, for translations | [![PyPI](https://img.shields.io/pypi/v/pined-django-commands.svg)](https://pypi.org/project/pined-django-commands/) |
+| [pined-django-commands](packages/commands) | `chain`, `wait_for_db`, `create_admin` and `uptime` for the start-up sequence; `makemessages` configured from `pyproject.toml`, and the `pined-translate-check` script, for translations | [![PyPI](https://img.shields.io/pypi/v/pined-django-commands.svg)](https://pypi.org/project/pined-django-commands/) |
 | [pined-django-utils](packages/utils) | `Logger`, `hide_related_actions`, the `JSONEncoder` and `Dig` | [![PyPI](https://img.shields.io/pypi/v/pined-django-utils.svg)](https://pypi.org/project/pined-django-utils/) |
 | [pined-django](meta) | All five of the above, and nothing of its own | [![PyPI](https://img.shields.io/pypi/v/pined-django.svg)](https://pypi.org/project/pined-django/) |
 

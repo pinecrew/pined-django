@@ -1,7 +1,7 @@
 [project]
 name = "pined-django-commands"
 dynamic = ["version"]
-description = "Management commands for a Django project: start-up sequence (chain, create_admin, uptime, wait_for_db) and translations (makemessages, translate_check)"
+description = "Management commands for a Django project: start-up sequence (chain, create_admin, uptime, wait_for_db) and translations (makemessages, pined-translate-check)"
 readme = "README.md"
 authors = [
     { name = "citrux", email = "369565@gmail.com" },
