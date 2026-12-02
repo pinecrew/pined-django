@@ -7,7 +7,27 @@ What changed between releases, for whoever upgrades. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the
 `commands-*` tags.
 
-## Unreleased
+## 0.3.1 — 2026-12-02
+
+### Added
+
+- `makemessages` command: Django's own, configured from a
+  `[tool.pined-django.makemessages]` table in `pyproject.toml` — the gettext
+  tools' options, `extensions` and `roots` per domain, `locale-paths-first`,
+  and `clean` to remove clutter from every catalog it writes. Without the table
+  it behaves as Django's, but for the template: its header is not `fuzzy`,
+  so neither is that of a new catalog, which survives `msgattrib
+  --clear-fuzzy --empty`.
+  A project's own `makemessages` gets the same by subclassing
+  `pined.django.commands.management.commands.makemessages.Command`.
+- `translate_check` command, and the `pined-translate-check` script doing the
+  same without Django or gettext: checks catalogs for clutter, a broken
+  header, untranslated and fuzzy messages and partially translated plurals.
+  `--fix` removes the clutter; `fail-on` in the table chooses which of the
+  translator's findings fail the check, per locale.
+- polib, a new dependency, for `translate_check`.
+
+## 0.3.0 — 2026-12-01
 
 ### Breaking changes
 
@@ -26,8 +46,7 @@ What changed between releases, for whoever upgrades. The format follows
 ### Added
 
 - `pined-django-commands`, a distribution of its own:
-  `pined.django.commands`, the app, with Django to install, and polib for
-  `translate_check`.
+  `pined.django.commands`, the app, with nothing but Django to install.
   `pined-django` depends on it.
 - `wait_for_db` command: waits until every database and cache answers, or the
   ones named, and with `--migrations` until every migration is applied.
@@ -36,20 +55,6 @@ What changed between releases, for whoever upgrades. The format follows
   stamp as a `timedelta`, or `None` when nothing has stamped it. It only reads.
 - `PINED["UPTIME_STAMP_PATH"]` names the `uptime` stamp file outright, for a
   deployment whose start-up sequence and workers run as different users.
-- `makemessages` command: Django's own, configured from a
-  `[tool.pined-django.makemessages]` table in `pyproject.toml` — the gettext
-  tools' options, `extensions` and `roots` per domain, `locale-paths-first`,
-  and `clean` to remove clutter from every catalog it writes. Without the table
-  it behaves as Django's, but for the template: its header is not `fuzzy`,
-  so neither is that of a new catalog, which survives `msgattrib
-  --clear-fuzzy --empty`.
-  A project's own `makemessages` gets the same by subclassing
-  `pined.django.commands.management.commands.makemessages.Command`.
-- `translate_check` command, and the `pined-translate-check` script doing the
-  same without Django or gettext: checks catalogs for clutter, a broken
-  header, untranslated and fuzzy messages and partially translated plurals.
-  `--fix` removes the clutter; `fail-on` in the table chooses which of the
-  translator's findings fail the check, per locale.
 
 ### Changed
 
