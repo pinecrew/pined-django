@@ -20,12 +20,11 @@ What changed between releases, for whoever upgrades. The format follows
   --clear-fuzzy --empty`.
   A project's own `makemessages` gets the same by subclassing
   `pined.django.commands.management.commands.makemessages.Command`.
-- `translate_check` command, and the `pined-translate-check` script doing the
-  same without Django or gettext: checks catalogs for clutter, a broken
-  header, untranslated and fuzzy messages and partially translated plurals.
-  `--fix` removes the clutter; `fail-on` in the table chooses which of the
-  translator's findings fail the check, per locale.
-- polib, a new dependency, for `translate_check`.
+- `pined-translate-check` script, without Django or gettext: checks catalogs
+  for clutter, a broken header, untranslated and fuzzy messages and partially
+  translated plurals. `--fix` removes the clutter; `fail-on` in the table
+  chooses which of the translator's findings fail the check, per locale.
+- polib, a new dependency, for `pined-translate-check`.
 
 ## 0.3.0 — 2026-12-01
 

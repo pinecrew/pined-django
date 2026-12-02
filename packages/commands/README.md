@@ -16,7 +16,7 @@ INSTALLED_APPS = [..., "pined.django.commands"]
 ```
 
 The package pulls in Django, and [polib](https://pypi.org/project/polib/), which
-`translate_check` reads the catalogs with.
+`pined-translate-check` reads the catalogs with.
 
 Works on Python 3.12+ and [Django](https://www.djangoproject.com/) 5.2+.
 
@@ -80,9 +80,8 @@ as the ordinary outcome of a second deploy, and the flag would hide the failures
 it does report.
 
 For translations, `makemessages` is Django's own, configured from
-`pyproject.toml` instead of a subclass, and `translate_check` checks the
-catalogs it writes — in CI too, where `pined-translate-check` does the same
-without Django set up:
+`pyproject.toml` instead of a subclass, and the `pined-translate-check` script
+checks the catalogs it writes — in CI too, without Django set up:
 
 ```bash
 python manage.py makemessages -a
@@ -206,7 +205,8 @@ or directory is created or checked.
 
 ## Translations
 
-`makemessages` writes the gettext catalogs and `translate_check` checks them.
+`makemessages` writes the gettext catalogs and `pined-translate-check` checks
+them.
 Both read one table, `[tool.pined-django.makemessages]`, from the first
 `pyproject.toml` that has it, looking from the current directory upwards as
 ruff does: a workspace root without the table does not hide the project under
@@ -240,7 +240,7 @@ roots = ["frontend"]
 
 Without the table, and for every key it leaves out, `makemessages` is Django's
 own; the command line always wins over the table. `makemessages` needs
-gettext's tools, as Django's does; `translate_check` reads the catalogs itself
+gettext's tools, as Django's does; `pined-translate-check` reads the catalogs itself
 and needs none.
 
 ### `[tool.pined-django.makemessages]`
@@ -260,12 +260,12 @@ Every key is optional.
 | `clean` | bool | `makemessages` | Removes clutter from every catalog the run writes. |
 | `clutter` | header names | both | Headers that are clutter; `POT-Creation-Date`, `Report-Msgid-Bugs-To` and `X-Generator` by default. |
 | `extend-clutter` | header names | both | Added to `clutter`, or to the default. |
-| `catalogs` | paths | `translate_check` | Where to look for catalogs when no roots are given. |
-| `fail-on.<locale>`, `fail-on."*"` | findings | `translate_check` | Which findings for a translator fail the check. |
+| `catalogs` | paths | `pined-translate-check` | Where to look for catalogs when no roots are given. |
+| `fail-on.<locale>`, `fail-on."*"` | findings | `pined-translate-check` | Which findings for a translator fail the check. |
 
 Paths are relative to the directory of the `pyproject.toml`, not to the current
 one, so the table means the same wherever it is read from. An unknown key, a
-value of the wrong type or an unknown finding in `fail-on` stops both commands
+value of the wrong type or an unknown finding in `fail-on` stops both tools
 at start, naming the file and the key.
 
 ### `makemessages`
@@ -291,7 +291,7 @@ for a whole directory of apps.
 
 `clean` removes clutter from each catalog right after the run writes it — the
 headers `msgmerge` rewrites every time, which only clutter the diff. What is
-left for a translator is for `translate_check` to tell.
+left for a translator is for `pined-translate-check` to tell.
 
 On Windows the `#:` references in the template are written with `/`, so a
 catalog does not change with the system it was made on.
@@ -323,19 +323,18 @@ Class attributes it sets still apply wherever the table leaves them out. Its
 app goes before `pined.django.commands` in `INSTALLED_APPS`: of two commands of
 the same name, the one of the app listed first wins.
 
-### `translate_check`
+### `pined-translate-check`
 
 ```bash
-python manage.py translate_check
-python manage.py translate_check --fix locale mst/audit/locale
-pined-translate-check --fix
+pined-translate-check
+pined-translate-check --fix locale mst/audit/locale
 ```
 
 Checks every `.po` under the roots given, else under `catalogs`, else under the
 current directory, never looking into `.venv`, `.git` or `node_modules`. By
-default it only reports; `--fix` writes. `pined-translate-check`, installed with
-the package, is the same without Django: it needs no settings module and no
-gettext, so CI can check the catalogs in a job that never sets Django up.
+default it only reports; `--fix` writes. The script is installed with the
+package and does without Django: it needs no settings module and no gettext, so
+CI can check the catalogs in a job that never sets Django up.
 
 | Finding | What it is | `--fix` |
 | --- | --- | --- |
@@ -358,11 +357,10 @@ mst/audit/locale/ru_RU/LC_MESSAGES/django.po: header broken
 vendor/locale/fr/LC_MESSAGES/django.po: unreadable (not UTF-8 at byte 87)
 ```
 
-`-v` (`-v 2` for the command) also prints where every message behind the
+`-v` also prints where every message behind the
 counts is, as `path:line: finding`, at the first line of its entry.
 
-There is no summary: the exit code is the verdict, the same for the script and
-the command. It is 0 when nothing fails the check, 1 when something does, and 2
+There is no summary: the exit code is the verdict. It is 0 when nothing fails the check, 1 when something does, and 2
 for a table that cannot be read, or bad arguments —
 a root, given or from `catalogs`, that is neither a directory nor a `.po` file
 among them, so that a typo does not pass for a clean tree.

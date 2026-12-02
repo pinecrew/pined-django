@@ -1,5 +1,5 @@
 """
-`translate_check` — findings, repairs, the report and its exit code.
+`pined-translate-check` — findings, repairs, the report and its exit code.
 
 Against real gettext: what it says about a catalog is the point.
 """
@@ -10,8 +10,6 @@ import subprocess
 import sys
 
 import pytest
-from django.core.management import call_command
-from django.core.management.base import CommandError
 
 from pined.django.commands.config import CLUTTER, TABLE, FailOnKind
 from pined.django.commands.translate_check import check_file, main, run
@@ -227,36 +225,6 @@ def test_main(project: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None
 
     assert main([]) == 2
     assert capsys.readouterr().err.endswith("clean: must be true or false\n")
-
-
-def test_the_command(project: pathlib.Path) -> None:
-    """
-    Writes what the script does, and nothing for a clean catalog, since
-    `OutputWrapper` turns an empty write into an empty line; exits with the
-    script's code, and a table it cannot read is a `CommandError` with 2.
-    """
-
-    write(RU, CLUTTERED)
-    write(pathlib.Path("locale/de/LC_MESSAGES/django.po"), CLEAN.replace('"Language: ru', '"Language: de'))
-    out = io.StringIO()
-
-    call_command("translate_check", "--fix", stdout=out)
-
-    assert out.getvalue() == f"{RU}: clutter (POT-Creation-Date, X-Generator)\n"
-
-    write(RU, UNFINISHED)
-
-    with pytest.raises(SystemExit) as raised:
-        call_command("translate_check", stdout=io.StringIO())
-
-    assert raised.value.code == 1
-
-    (project / "pyproject.toml").write_text("[tool.pined-django.makemessages]\nclean = 1\n", encoding="utf-8")
-
-    with pytest.raises(CommandError, match=r"clean: must be true or false$") as error:
-        call_command("translate_check")
-
-    assert error.value.returncode == 2
 
 
 def test_the_module_does_without_django() -> None:

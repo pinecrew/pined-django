@@ -1,8 +1,8 @@
 """
 Check gettext catalogs, and fix what needs no translator.
 
-Free of Django, so that the `pined-translate-check` script runs without a
-settings module; the `translate_check` command is a thin layer over it.
+The `pined-translate-check` script. Free of Django, so that it runs without a
+settings module, in a CI job that never sets Django up.
 """
 
 import argparse
@@ -12,7 +12,7 @@ import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TextIO
 
 import polib
 
@@ -25,22 +25,6 @@ Directories never looked into: the catalogs there are someone else's.
 """
 
 NPLURALS = re.compile(r"nplurals\s*=\s*(\d+)")
-
-
-class Stream(Protocol):
-    """
-    Where the report goes: a text file, or the `OutputWrapper` of a command.
-    """
-
-    def write(self, text: str, /) -> object:
-        """
-        Write the text as it is.
-
-        Args:
-            text: Lines, each ending in a newline.
-        """
-
-        ...
 
 
 @dataclass(frozen=True)
@@ -218,7 +202,7 @@ def describe(report: Report, *, verbose: bool) -> str:
     return "".join(lines)
 
 
-def run(roots: Sequence[Path], *, fix: bool, verbose: bool, stdout: Stream, stderr: Stream) -> int:
+def run(roots: Sequence[Path], *, fix: bool, verbose: bool, stdout: TextIO, stderr: TextIO) -> int:
     """
     Read the table, check every catalog and report.
 
@@ -272,23 +256,6 @@ def run(roots: Sequence[Path], *, fix: bool, verbose: bool, stdout: Stream, stde
     return int(failed)
 
 
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    """
-    The arguments the script and the command share.
-
-    Args:
-        parser: The parser to add them to.
-    """
-
-    parser.add_argument(
-        "roots",
-        nargs="*",
-        type=Path,
-        help="Catalogs, or directories to look for them in; `catalogs` of the table, else the current one, by default",
-    )
-    parser.add_argument("--fix", action="store_true", help="Remove clutter")
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     """
     The `pined-translate-check` script.
@@ -302,7 +269,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
 
     parser = argparse.ArgumentParser(description="Check gettext catalogs, and fix what needs no translator.")
-    add_arguments(parser)
+    parser.add_argument(
+        "roots",
+        nargs="*",
+        type=Path,
+        help="Catalogs, or directories to look for them in; `catalogs` of the table, else the current one, by default",
+    )
+    parser.add_argument("--fix", action="store_true", help="Remove clutter")
     parser.add_argument("-v", "--verbose", action="store_true", help="Show where the messages behind the counts are")
     args = parser.parse_args(argv)
     try:
